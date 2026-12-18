@@ -37,6 +37,7 @@ output_log.txt
 # ---- 本机配置 / 密钥（绝不入库） ----
 # 由 setup-machine.ps1 生成，含本机绝对路径
 tools/machine.config.ps1
+MCP-REGISTRATION.txt
 # MCP 客户端注册：请复制 .mcp.json.example 后自行修改
 .mcp.json
 

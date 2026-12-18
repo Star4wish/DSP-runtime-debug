@@ -69,11 +69,17 @@ if ([string]::IsNullOrWhiteSpace($GameDir)) {
             'D:\Steam\steamapps\common\Dyson Sphere Program',
             'D:\SteamLibrary\steamapps\common\Dyson Sphere Program',
             'E:\SteamLibrary\steamapps\common\Dyson Sphere Program')) {
-            if (Test-Path (Join-Path $c 'DSPGAME.exe')) { $GameDir = $c; break }
+            # Probe with .NET first: Join-Path throws DriveNotFoundException for a missing
+            # drive (for example D:\... on a C:-only machine), which would abort auto-detection.
+            if (-not [IO.Directory]::Exists($c)) { continue }
+            if (Test-Path -LiteralPath ([IO.Path]::Combine($c, 'DSPGAME.exe'))) { $GameDir = $c; break }
         }
     }
 }
-$haveGameDir = ($GameDir -and (Test-Path (Join-Path $GameDir 'DSPGAME.exe')))
+$haveGameDir = $false
+if (-not [string]::IsNullOrWhiteSpace($GameDir)) {
+    $haveGameDir = Test-Path -LiteralPath ([IO.Path]::Combine($GameDir, 'DSPGAME.exe'))
+}
 
 Info "=== install DspBridge into an r2modman profile ==="
 Info ("  profile : " + $profileDir)

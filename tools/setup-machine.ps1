@@ -2,14 +2,17 @@
     setup-machine.ps1 -- one-time preparation after extracting this package on a new PC.
 
     What it does:
-      1. Verifies the bundled toolchain (portable .NET SDK) and creates the writable
-         scratch directories the build needs.
+      1. Verifies the .NET toolchain. A full source checkout uses a portable or system
+         .NET SDK to build; a slim runtime package uses the system dotnet on PATH and
+         only needs the .NET 10 runtime. In the slim layout setup keeps the prebuilt
+         binaries and skips rebuilding instead of failing.
       2. Locates the game install (or accepts it via -GameDir / $env:DSP_GAME_DIR) and writes
          it to tools\machine.config, which every other script reads.
       3. Rewrites .mcp.json and generates MCP-REGISTRATION.txt with THIS machine's absolute
          paths, because MCP client configs need absolute paths.
-      4. Optionally builds both projects and runs the offline test suites, so you know the
-         package survived the trip before you rely on it.
+      4. In a source checkout with an SDK and references: builds both projects and runs
+         the offline test suites. A slim runtime package skips this step and uses the
+         prebuilt binaries.
 
     Usage:
         powershell -NoProfile -ExecutionPolicy Bypass -File tools\setup-machine.ps1
@@ -28,6 +31,27 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $problems = @()
+$isPortable = Test-Path (Join-Path $DspWs 'dotnet-sdk\dotnet.exe')
+$hasSdk = $false
+$runtimeOk = $false
+
+# Two layouts share these scripts:
+#   * source checkout / full bundle: test-all.ps1, build-and-deploy.ps1 and the core test
+#     project are present. Missing references stay a setup error until fetch-refs.ps1 runs.
+#   * slim runtime package: compile/test tooling is intentionally absent and the prebuilt
+#     binaries under bin\Release are what makes it self-contained (apart from .NET 10).
+# Detect the layout instead of assuming it, so a developer checkout never silently skips a build.
+$isSourceCheckout = (
+    (Test-Path (Join-Path $PSScriptRoot 'test-all.ps1')) -and
+    (Test-Path (Join-Path $PSScriptRoot 'build-and-deploy.ps1')) -and
+    (Test-Path (Join-Path $DspWs 'bridge-core-test\BridgeCoreTest.csproj'))
+)
+$hasGameRefs = Test-Path (Join-Path $DspWs 'refs\Assembly-CSharp.dll')
+$hasBepInExRefs = Test-Path (Join-Path $DspWs 'bepinex-lib\BepInEx.dll')
+$buildInputsComplete = ($isSourceCheckout -and $hasGameRefs -and $hasBepInExRefs)
+$prebuiltMcp = Test-Path (Join-Path $repoRoot 'DspMcpBridge\bin\Release\net10.0\DspMcpBridge.dll')
+$prebuiltPlugin = Test-Path (Join-Path $repoRoot 'DspBridge\bin\Release\DspBridge.dll')
+$prebuiltAvailable = ($prebuiltMcp -and $prebuiltPlugin)
 
 Write-Host "=== DSP runtime debugging environment: machine setup ===" -ForegroundColor Cyan
 Write-Host ("  repo root : " + $repoRoot)
@@ -36,36 +60,88 @@ Write-Host ""
 
 # ---------------------------------------------------------------- 1. toolchain
 Write-Host "[1/4] toolchain" -ForegroundColor Cyan
-if (Test-Path $DspDotnet) {
-    $sdkVersion = & $DspDotnet --version 2>&1
-    Write-Host ("  OK    portable SDK: " + $sdkVersion)
+if ($DspDotnet -and (Test-Path $DspDotnet)) {
+    if ($isPortable) {
+        Write-Host ("  OK    portable .NET SDK: " + $DspDotnet)
+    }
+    else {
+        Write-Host ("  OK    system dotnet: " + $DspDotnet)
+    }
+
+    $runtimes = @(& $DspDotnet --list-runtimes 2>$null)
+    $runtimeOk = (@($runtimes | Where-Object { $_ -match '^Microsoft\.NETCore\.App\s+10\.' }).Count -gt 0)
+    if ($runtimeOk) {
+        Write-Host "  OK    Microsoft.NETCore.App 10.x runtime is installed"
+    }
+    else {
+        Write-Host "  FAIL  .NET 10 runtime not found (Microsoft.NETCore.App 10.x is required)" -ForegroundColor Red
+        Write-Host "        Install the .NET 10 Runtime (x64) or SDK, then reopen PowerShell." -ForegroundColor Yellow
+        $problems += '.NET 10 runtime missing'
+    }
+
+    $sdks = @(& $DspDotnet --list-sdks 2>$null | Where-Object { $_ -match '^\d+\.\d+' })
+    $hasSdk = ($sdks.Count -gt 0)
+    if ($hasSdk) {
+        if ($isSourceCheckout) {
+            Write-Host "  OK    .NET SDK found; this source checkout can rebuild the projects"
+        }
+        else {
+            Write-Host "  INFO  a .NET SDK is installed; this slim runtime layout still uses the prebuilt binaries"
+        }
+    }
+    else {
+        if ($isSourceCheckout) {
+            Write-Host "  INFO  no .NET SDK found: prebuilt binaries will be used if present"
+        }
+        else {
+            Write-Host "  INFO  no .NET SDK found: using the prebuilt DspMcpBridge binaries"
+        }
+    }
 }
 else {
     Write-Host ("  FAIL  dotnet not found at " + $DspDotnet) -ForegroundColor Red
-    Write-Host "        Extract the portable SDK into tools\dotnet-sdk (see README section 0)." -ForegroundColor Yellow
-    $problems += 'portable .NET SDK missing'
+    $problems += 'dotnet not found'
 }
 
-foreach ($d in @('dotnet-home', 'nuget-packages', 'tmp', 'appdata', 'localappdata')) {
-    $p = Join-Path $DspWs $d
-    if (-not (Test-Path $p)) { New-Item -ItemType Directory -Force -Path $p | Out-Null }
-}
-Write-Host "  OK    scratch directories exist under tools\"
+# Keep tools\tmp because the offline MCP verification writes its probe file there.
+$scratch = Join-Path $DspWs 'tmp'
+if (-not (Test-Path $scratch)) { New-Item -ItemType Directory -Force -Path $scratch | Out-Null }
+Write-Host "  OK    scratch directory exists under tools\tmp"
 
-foreach ($rel in @('refs\Assembly-CSharp.dll', 'bepinex-lib\BepInEx.dll')) {
-    $p = Join-Path $DspWs $rel
-    if (Test-Path $p) { Write-Host ("  OK    reference assembly: " + $rel) }
+if ($isSourceCheckout) {
+    if ($hasGameRefs) { Write-Host "  OK    reference assembly: refs\Assembly-CSharp.dll" }
     else {
-        Write-Host ("  FAIL  missing reference assembly: " + $rel) -ForegroundColor Red
-        $problems += "missing $rel"
+        Write-Host "  FAIL  missing reference assembly: refs\Assembly-CSharp.dll" -ForegroundColor Red
+        $problems += 'missing refs\Assembly-CSharp.dll'
+    }
+    if ($hasBepInExRefs) { Write-Host "  OK    reference assembly: bepinex-lib\BepInEx.dll" }
+    else {
+        Write-Host "  FAIL  missing reference assembly: bepinex-lib\BepInEx.dll" -ForegroundColor Red
+        $problems += 'missing bepinex-lib\BepInEx.dll'
+    }
+    if ($buildInputsComplete) {
+        Write-Host "  OK    compile-time reference assemblies and offline build scripts are present"
+    }
+    else {
+        Write-Host "  INFO  run tools\fetch-refs.ps1 to generate the compile-time references"
+    }
+
+    # A build needs the net472 reference assemblies package in the local NuGet cache when the
+    # machine is offline; warn early rather than failing deep inside MSBuild.
+    $cacheHint = Join-Path $DspWs 'nuget-packages\microsoft.netframework.referenceassemblies.net472'
+    if (Test-Path $cacheHint) { Write-Host "  OK    net472 reference assemblies are cached (offline build possible)" }
+    else { Write-Host "  WARN  net472 reference assemblies are not cached: the first build will need internet" -ForegroundColor Yellow }
+}
+else {
+    if ($prebuiltAvailable) {
+        Write-Host "  OK    slim runtime layout: prebuilt MCP server and bridge plugin are present"
+        Write-Host "  INFO  compile/test tooling is not included in this layout; rebuild/tests are skipped"
+    }
+    else {
+        Write-Host "  FAIL  prebuilt binaries not found (need DspMcpBridge\bin\Release\net10.0\DspMcpBridge.dll and DspBridge\bin\Release\DspBridge.dll)" -ForegroundColor Red
+        $problems += 'prebuilt binaries missing'
     }
 }
-
-# A build needs the net472 reference assemblies package in the local NuGet cache when the
-# machine is offline; warn early rather than failing deep inside MSBuild.
-$cacheHint = Join-Path $DspWs 'nuget-packages\microsoft.netframework.referenceassemblies.net472'
-if (Test-Path $cacheHint) { Write-Host "  OK    net472 reference assemblies are cached (offline build possible)" }
-else { Write-Host "  WARN  net472 reference assemblies are not cached: the first build will need internet" -ForegroundColor Yellow }
 
 # ---------------------------------------------------------------- 2. game directory
 Write-Host ""
@@ -82,7 +158,7 @@ else {
 
 if ([string]::IsNullOrWhiteSpace($resolved)) {
     Write-Host "  WARN  game directory not found automatically." -ForegroundColor Yellow
-    Write-Host "        Building the plugin needs it; the MCP server does not." -ForegroundColor Yellow
+    Write-Host "        Building/deploying the plugin needs it; the MCP server does not." -ForegroundColor Yellow
     Write-Host "        Set it later with:  `$env:DSP_GAME_DIR = '<path>'" -ForegroundColor Yellow
     $resolved = ''
 }
@@ -90,7 +166,7 @@ else {
     Write-Host ("  OK    " + $resolved)
     $logPath = Join-Path $resolved 'BepInEx\LogOutput.log'
     if (Test-Path $logPath) { Write-Host "  OK    BepInEx has run here before (LogOutput.log present)" }
-    else { Write-Host "  INFO  BepInEx has not run yet on this machine; the game-side files still need installing (see README section 3)" -ForegroundColor Yellow }
+    else { Write-Host "  INFO  BepInEx has not run yet on this machine; the game-side files still need installing (see README.md)" -ForegroundColor Yellow }
 }
 
 # Persist the answer so other scripts and future shells agree.
@@ -175,9 +251,9 @@ args   : none
 env    : none required
 
 NOTES
-  * Do NOT point the client at "dotnet run --project ...": that needs MSBuild and a NuGet
-    restore at launch time. run-dsp-mcp.cmd sets up the portable toolchain and runs the
-    built dll directly.
+  * Do NOT point the client at "dotnet run --project ...": that needs an SDK, MSBuild and a
+    NuGet restore at launch time. run-dsp-mcp.cmd runs the prebuilt dll directly, using
+    the bundled portable SDK when present or the system dotnet on PATH otherwise.
   * The game writes its port and token to %LOCALAPPDATA%\DSPBridge\runtime.json. The MCP
     server reads that file on every call, so no token needs to be configured here.
   * If you move this folder, re-run tools\setup-machine.ps1 to refresh the paths.
@@ -195,6 +271,19 @@ if ($SkipBuild) {
 }
 elseif ($problems.Count -gt 0) {
     Write-Host ("  skipped: fix these first -> " + ($problems -join '; ')) -ForegroundColor Yellow
+}
+elseif (-not $isSourceCheckout) {
+    Write-Host "  skipped: slim runtime layout uses the prebuilt binaries (no rebuild)"
+}
+elseif (-not $hasSdk) {
+    if ($prebuiltAvailable) {
+        Write-Host "  skipped: no .NET SDK on this machine; prebuilt binaries found, using runtime-only mode"
+    }
+    else {
+        Write-Host "  FAIL  no .NET SDK found and no prebuilt binaries are available" -ForegroundColor Red
+        Write-Host "        Install the .NET 10 SDK and re-run, or use a prepared runtime package." -ForegroundColor Yellow
+        $problems += 'no .NET SDK and no prebuilt binaries'
+    }
 }
 else {
     foreach ($proj in @('DspBridge\DspBridge.csproj', 'DspMcpBridge\DspMcpBridge.csproj')) {
@@ -223,7 +312,7 @@ if ($problems.Count -eq 0) {
     Write-Host "MACHINE SETUP COMPLETE" -ForegroundColor Green
     Write-Host ""
     Write-Host "Next steps:" -ForegroundColor Yellow
-    Write-Host "  1. make sure the in-game side is installed (README section 3)"
+    Write-Host "  1. make sure the in-game side is installed (see README.md)"
     Write-Host "  2. start the game, load a SAVE (not the main menu)"
     Write-Host "  3. powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-live.ps1"
     Write-Host "  4. register the MCP server using MCP-REGISTRATION.txt"

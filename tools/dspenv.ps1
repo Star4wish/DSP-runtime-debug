@@ -86,7 +86,12 @@ function Resolve-DspGameDir {
 
     foreach ($candidate in $script:DspGameDirCandidates) {
         if ([string]::IsNullOrWhiteSpace($candidate)) { continue }
-        if (Test-Path (Join-Path $candidate 'DSPGAME.exe')) {
+        # Check existence through .NET first, bypassing the PowerShell provider: Join-Path
+        # throws DriveNotFoundException on a candidate drive that does not exist (for
+        # example D:\... on a C:-only PC), which would abort setup before the next
+        # candidate is tried.
+        if (-not [IO.Directory]::Exists($candidate)) { continue }
+        if (Test-Path -LiteralPath ([IO.Path]::Combine($candidate, 'DSPGAME.exe'))) {
             if (-not $Quiet) { Write-Host ("game directory: " + $candidate) -ForegroundColor DarkGray }
             return $candidate
         }

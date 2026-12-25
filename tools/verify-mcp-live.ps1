@@ -130,6 +130,8 @@ function Get-Text {
 }
 
 $init = $null; $tools = $null; $health = $null; $tail = $null; $driverError = $null
+$stateMsg = $null; $perfMsg = $null; $pluginsMsg = $null; $patchesMsg = $null; $excMsg = $null; $badPowerMsg = $null; $badPowerErr = ''
+$overviewMsg = $null; $entsMsg = $null; $exportMsg = $null; $savesMsg = $null
 try {
     $init = Send-Mcp -Method 'initialize' -Params ([ordered]@{
         protocolVersion = '2025-11-25'; capabilities = @{}
@@ -139,6 +141,16 @@ try {
     $tools  = Send-Mcp -Method 'tools/list'   -Params ([ordered]@{})
     $health = Send-Mcp -Method 'tools/call'   -Params ([ordered]@{ name = 'dsp_health'; arguments = @{} })
     $tail   = Send-Mcp -Method 'tools/call'   -Params ([ordered]@{ name = 'dsp_tail_log'; arguments = @{ lines = 20 } })
+    $stateMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_get_state'; arguments = @{} })
+    $perfMsg  = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_get_perf'; arguments = @{} })
+    $pluginsMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_list_plugins'; arguments = @{} })
+    $patchesMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_inspect_patches'; arguments = @{ limit = 5 } })
+    $excMsg   = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_get_exceptions'; arguments = @{ limit = 3 } })
+    $overviewMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_game_get_overview'; arguments = @{} })
+    $entsMsg  = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_game_get_entities'; arguments = @{ limit = 1 } })
+    $exportMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_game_export_prototypes'; arguments = @{ set = 'items'; limit = 1 } })
+    $savesMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_list_saves'; arguments = @{} })
+    try { $badPowerMsg = Send-Mcp -Method 'tools/call' -Params ([ordered]@{ name = 'dsp_get_planet_power'; arguments = @{ planetId = '9-9-9'; planetIndex = 99999 } }) } catch { $badPowerErr = $_.Exception.Message }
 }
 catch { $driverError = $_.Exception.Message }
 
@@ -156,6 +168,9 @@ if ($null -ne $tools -and $null -ne $tools.result -and $null -ne $tools.result.t
 }
 Write-Result "initialize returned a result" ($null -ne $init -and $null -ne $init.result)
 Write-Result "tools/list exposes dsp_health" ($toolNames -contains 'dsp_health') ("tools: " + ($toolNames -join ', '))
+Write-Result "tools/list exposes 33 tools incl. Phase 1 tools" `
+             (($toolNames.Count -eq 33) -and ($toolNames -contains 'dsp_list_saves') -and ($toolNames -contains 'dsp_load_save') -and ($toolNames -contains 'dsp_save_game') -and ($toolNames -contains 'dsp_set_window_mode')) `
+             ("count=" + $toolNames.Count)
 
 # ---- dsp_health must report THIS game's pid: that is what proves the live link
 $healthText = Get-Text $health
@@ -174,6 +189,50 @@ Write-Result "dsp_tail_log returned live BepInEx log lines" $tailOk ("length " +
 # ---- token hygiene across everything the model would see
 $allText = $healthText + $tailText
 Write-Result "the shared token never reaches the model" ($token.Length -gt 0 -and -not $allText.Contains($token))
+
+# ---- new tools through the full MCP -> bridge chain
+$stateText = Get-Text $stateMsg
+$perfText = Get-Text $perfMsg
+$pluginsText = Get-Text $pluginsMsg
+$patchesText = Get-Text $patchesMsg
+$excText = Get-Text $excMsg
+$overviewText = Get-Text $overviewMsg
+$entsText = Get-Text $entsMsg
+$exportText = Get-Text $exportMsg
+$savesText = Get-Text $savesMsg
+$healthObj = $null
+try { $healthObj = $healthText | ConvertFrom-Json } catch { }
+$loaded = ($null -ne $healthObj -and $healthObj.gameLoaded -eq $true)
+
+function Test-ToolOk {
+    param($Message, [string]$Text)
+    return (($null -ne $Message) -and ($null -ne $Message.result) -and ($Message.result.isError -ne $true) -and ($Text.Length -gt 0))
+}
+
+Write-Result "dsp_get_state is not an error and carries schemaVersion" ((Test-ToolOk $stateMsg $stateText) -and ($stateText -match 'schemaVersion')) $stateText
+Write-Result "dsp_get_perf is not an error and carries fps" ((Test-ToolOk $perfMsg $perfText) -and ($perfText -match '"fps"')) $perfText
+Write-Result "dsp_list_plugins is not an error and lists dspbridge" ((Test-ToolOk $pluginsMsg $pluginsText) -and ($pluginsText -match 'org\.yourname\.dspbridge')) $pluginsText
+Write-Result "dsp_inspect_patches is not an error and reports counts" ((Test-ToolOk $patchesMsg $patchesText) -and ($patchesText -match 'patchedMethodCount')) $patchesText
+Write-Result "dsp_get_exceptions is not an error and reports trackedDistinct" ((Test-ToolOk $excMsg $excText) -and ($excText -match 'trackedDistinct')) $excText
+Write-Result "dsp_list_saves is not an error and reports latestSave" ((Test-ToolOk $savesMsg $savesText) -and ($savesText -match 'latestSave')) $savesText
+
+if ($loaded) {
+    Write-Result "dsp_game_get_overview is not an error" (Test-ToolOk $overviewMsg $overviewText) $overviewText
+    Write-Result "dsp_game_get_entities is not an error" (Test-ToolOk $entsMsg $entsText) $entsText
+    Write-Result "dsp_game_export_prototypes is not an error and carries iconIndex" ((Test-ToolOk $exportMsg $exportText) -and ($exportText -match 'iconIndex')) $exportText
+
+    $badPowerText = ''
+    if ($null -ne $badPowerMsg) { $badPowerText = Get-Text $badPowerMsg }
+    if ($badPowerErr) { $badPowerText = $badPowerErr + ' ' + $badPowerText }
+    Write-Result "bridge business error maps to MCP isError (Ok semantics)" `
+                 (($null -ne $badPowerMsg) -and ($badPowerMsg.result.isError -eq $true) -and ($badPowerText -match 'planet_not_found|bad_factory_index')) $badPowerText
+}
+else {
+    Write-Host "  info  save not loaded: game-object MCP tool checks skipped" -ForegroundColor Yellow
+}
+
+$allText = $allText + $stateText + $perfText + $pluginsText + $patchesText + $excText + $overviewText + $entsText + $exportText
+Write-Result "the shared token never reaches the model (new tools)" ($token.Length -gt 0 -and -not $allText.Contains($token))
 
 Write-Host ""
 Write-Host ("  info  server stderr lines: " + ($stderr.ToString() -split "`n").Count + " (expected: diagnostics go to stderr)") -ForegroundColor DarkGray

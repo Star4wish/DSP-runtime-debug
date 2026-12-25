@@ -30,6 +30,7 @@
 param(
     [switch]$RequireLive,
     [switch]$SkipCore,
+    [switch]$SkipDoctor,
     [switch]$SkipMcp,
     [switch]$SkipLive
 )
@@ -66,6 +67,17 @@ function Invoke-Suite {
 if (-not $SkipCore) {
     Invoke-Suite 'bridge core logic (no game)' 'ALL CORE CHECKS PASSED' {
         & $DspDotnet run --project (Join-Path $PSScriptRoot 'bridge-core-test\BridgeCoreTest.csproj') -c Release -v quiet
+    }
+}
+
+# ------------------------------------------------------- game-dir doctor (offline)
+# Everything that can be checked without the game running: the Doorstop payload, the
+# BepInEx core version, the deployed plugin vs the local build, the bridge config and
+# whether the game folder as a whole is in a state where the bridge CAN load. The very
+# failure this catches is the loader rollback described in docs\TROUBLESHOOTING.md.
+if (-not $SkipDoctor) {
+    Invoke-Suite 'game folder doctor (loader, core, plugin, config)' 'DOCTOR OK' {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'dev-loop.ps1') -Mode doctor
     }
 }
 

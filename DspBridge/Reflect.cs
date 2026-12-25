@@ -23,7 +23,23 @@ namespace DspBridge
         /// <summary>Names that resolved to "not present in this game build".</summary>
         private static readonly HashSet<string> Missing = new HashSet<string>(StringComparer.Ordinal);
 
-        public static IEnumerable<string> MissingMembers => Missing;
+        /// <summary>
+        /// Snapshot copy of unresolved members. Returning the live HashSet while another
+        /// thread mutates it (HTTP/snapshot threads vs. main thread) can throw
+        /// InvalidOperationException mid-enumeration (D-B4), so copy under the gate.
+        /// </summary>
+        public static string[] MissingMembers
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    var arr = new string[Missing.Count];
+                    Missing.CopyTo(arr);
+                    return arr;
+                }
+            }
+        }
 
         private static MemberInfo Resolve(Type type, string member)
         {

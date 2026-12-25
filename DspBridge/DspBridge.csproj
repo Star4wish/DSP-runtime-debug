@@ -23,9 +23,11 @@
     <CodePage>65001</CodePage>
     <AssemblyName>DspBridge</AssemblyName>
     <RootNamespace>DspBridge</RootNamespace>
-    <Version>1.0.2</Version>
+    <Version>1.1.0</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
     <Description>DSP runtime bridge: loopback HTTP API for LLM-driven runtime debugging</Description>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
@@ -68,6 +70,11 @@
     </Reference>
     <Reference Include="UnityEngine.JSONSerializeModule">
       <HintPath>$(RefsDir)\UnityEngine.JSONSerializeModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Ported IcarusII tools read Configs.builtin.generalIconMapping (TextIconMapping/IconConfig). -->
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(RefsDir)\UnityEngine.UI.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

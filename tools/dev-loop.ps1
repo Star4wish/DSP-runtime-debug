@@ -14,6 +14,7 @@
 
     MODES
       status   (default) show game process + bridge discovery + /health + log tail
+      doctor   preflight the INSTALLED files against the shipped payload (no game needed)
       up       launch the game (via Steam) and wait until the bridge answers /health
       down     stop the game process and archive its log
       restart  down, then up
@@ -24,9 +25,14 @@
       shot     save a PNG of the game window to <repo>\logs\shot-<stamp>.png
       click    synthetic mouse click at -X/-Y (physical screen pixels)
       key      synthetic key press: -Key escape, or -VK <virtual-key code>
+      silent   windowed + move the window off-screen: the game keeps running, out of sight
+      show     move the game window back on screen and activate it
+      fullscreen  restore borderless fullscreen (Alt+Enter inside the game)
+      icarus   inspect the IcarusII sidecar (127.0.0.1:8765); with -Fix clear orphans
 
     EXAMPLES
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode cycle
+      powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode doctor
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode up -RequireSave
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode log -Lines 200 -Filter DspBridge
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode log -Follow -Filter 'error|Exception'
@@ -34,6 +40,10 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode shot
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode click -X 310 -Y 854
       powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode key -Key escape
+      powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode silent
+      powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode show
+      powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode icarus
+      powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev-loop.ps1 -Mode icarus -Fix
 
     NOTES
       * Launching goes through Steam (`steam.exe -applaunch 1366540`), NOT DSPGAME.exe directly:
@@ -58,7 +68,7 @@
 #>
 
 param(
-    [ValidateSet('status', 'up', 'down', 'restart', 'cycle', 'log', 'verify', 'watch', 'shot', 'click', 'key')]
+    [ValidateSet('status', 'doctor', 'up', 'down', 'restart', 'cycle', 'log', 'verify', 'watch', 'shot', 'click', 'key', 'silent', 'show', 'fullscreen', 'icarus')]
     [string]$Mode = 'status',
 
     [string]$GameDir = '',
@@ -81,6 +91,15 @@ param(
     [ValidateSet('keep', 'on', 'off')]
     [string]$Writes = 'keep',
 
+    # Auto-load save target for -Mode up / restart / cycle (latest | continue | <name> | none).
+    [string]$LoadSave = '',
+
+    # Enable BackgroundOnStartup + KeepRunningInBackground + MuteInBackground before launching.
+    [switch]$Background,
+
+    # -Mode icarus -Fix: stop orphan IcarusII sidecars and drop a stale runtime.json.
+    [switch]$Fix,
+
     # ---- GUI fallback (shot / click / key) ----
     # X/Y are PHYSICAL screen pixels (the same coordinates as the saved PNG).
     [int]$X = -1,
@@ -98,6 +117,8 @@ $ErrorActionPreference = 'Stop'
 
 # Capture the REAL profile path before dspenv.ps1 redirects LOCALAPPDATA into tools\.
 $realLocalAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+# Same for APPDATA: r2modman keeps its profiles there, and dspenv.ps1 redirects it too.
+$realAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
 
 . (Join-Path $PSScriptRoot 'dspenv.ps1')
 
@@ -208,15 +229,21 @@ function Show-Log {
 
     if ($Stream) {
         Info "  streaming (Ctrl+C to stop)..."
-        Get-Content -Path $file.FullName -Wait -Tail $WantLines -Encoding UTF8 | ForEach-Object {
+        # D-B6: filter FIRST, then take the last N matching lines, then follow new lines.
+        $existing = @(Get-Content -Path $file.FullName -Encoding UTF8)
+        if ($Pattern -ne '') { $existing = @($existing | Where-Object { $_ -match $Pattern }) }
+        $existing | Select-Object -Last $WantLines | ForEach-Object { Write-Host $_ }
+        Get-Content -Path $file.FullName -Wait -Tail 0 -Encoding UTF8 | ForEach-Object {
             if ($Pattern -eq '' -or $_ -match $Pattern) { Write-Host $_ }
         }
         return
     }
 
-    $tail = @(Get-Content -Path $file.FullName -Tail $WantLines -Encoding UTF8)
-    if ($Pattern -ne '') { $tail = @($tail | Where-Object { $_ -match $Pattern }) }
-    if ($tail.Count -eq 0) { Warn "no matching lines (pattern: '$Pattern') in the last $WantLines lines"; return }
+    # D-B6: count matching lines, not raw lines (an error line earlier than the raw tail was lost).
+    $all = @(Get-Content -Path $file.FullName -Encoding UTF8)
+    if ($Pattern -ne '') { $all = @($all | Where-Object { $_ -match $Pattern }) }
+    $tail = @($all | Select-Object -Last $WantLines)
+    if ($tail.Count -eq 0) { Warn "no matching lines (pattern: '$Pattern') in the log"; return }
     $tail | ForEach-Object { Write-Host $_ }
     Info ("  (" + $tail.Count + " line(s) shown)")
 }
@@ -224,7 +251,7 @@ function Show-Log {
 function Show-StartupDiagnosis {
     if (-not (Test-Path $gameLogPath)) {
         Warn ("no log at " + $gameLogPath + " -- BepInEx/Doorstop probably did not load at all")
-        Warn "check: BepInEx\core\BepInEx.Preloader.dll, .doorstop_version, and that doorstop_config.ini is the Doorstop 4 format"
+        Warn "check: BepInEx\core\BepInEx.Preloader.dll, and that doorstop_config.ini matches the shipped Doorstop format (tools\install-game-side.ps1)"
         return
     }
     $all = @(Get-Content -Path $gameLogPath -Encoding UTF8)
@@ -286,6 +313,171 @@ function Stop-Game {
     if (Test-GameProcess) { Bad "could not stop DSPGAME"; return $false }
     Good "game stopped"
     return $true
+}
+
+# ------------------------------------------------------------------ icarus sidecar
+# IcarusII ships a Node sidecar (icarus-ii-sidecar.exe) that owns 127.0.0.1:8765 and
+# talks to the plugin over WebSocket. A forced game exit (crash, Stop-Process, task
+# manager) leaves that process alive; the next launch then cannot bind 8765
+# (EADDRINUSE), the in-game chat says "not connected / model not configured", and a
+# perfectly good API key looks broken. These helpers diagnose that state and clear it.
+
+function Get-IcarusDataDir {
+    if ($realAppData) { return (Join-Path $realAppData 'icarus-ii') }
+    return (Join-Path $env:APPDATA 'icarus-ii')
+}
+
+function Get-IcarusRuntime {
+    $path = Join-Path (Get-IcarusDataDir) 'runtime.json'
+    if (-not (Test-Path $path)) { return $null }
+    try {
+        $j = Get-Content -Path $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        return [pscustomobject]@{
+            Path      = $path
+            Pid       = [int]$j.pid
+            Port      = [int]$j.port
+            Token     = [string]$j.token
+            StartedAt = [string]$j.startedAt
+            Version   = [string]$j.version
+        }
+    }
+    catch { return $null }
+}
+
+function Get-IcarusSidecars {
+    $items = @(Get-CimInstance Win32_Process -Filter "Name='icarus-ii-sidecar.exe'" -ErrorAction SilentlyContinue)
+    $out = @()
+    foreach ($i in $items) {
+        $out += [pscustomobject]@{
+            Pid         = [int]$i.ProcessId
+            ParentPid   = [int]$i.ParentProcessId
+            Creation    = $i.CreationDate
+            CommandLine = [string]$i.CommandLine
+        }
+    }
+    return $out
+}
+
+function Get-IcarusLogFacts {
+    $facts = [pscustomobject]@{
+        ConfigReady  = ''
+        Provider     = ''
+        Model        = ''
+        SidecarReady = $false
+        AddrInUse    = $false
+        PrepFailed   = $false
+    }
+    if (-not (Test-Path $gameLogPath)) { return $facts }
+    foreach ($line in @(Get-Content -Path $gameLogPath -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+        $m = [regex]::Match($line, 'ready \(provider=([^,]+), model=([^)]*)\)')
+        if ($m.Success) {
+            $facts.ConfigReady = 'ready'
+            $facts.Provider = $m.Groups[1].Value.Trim()
+            $facts.Model = $m.Groups[2].Value.Trim()
+        }
+        if ($line -match '\[sidecar\] READY') { $facts.SidecarReady = $true }
+        if ($line -match 'EADDRINUSE') { $facts.AddrInUse = $true }
+        if ($line -match 'sidecar.*exit=1') { $facts.PrepFailed = $true }
+    }
+    return $facts
+}
+
+function Test-IcarusParentAlive {
+    param([int]$ParentPid)
+    if ($ParentPid -le 0) { return $false }
+    $p = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+    return ($null -ne $p -and $p.ProcessName -eq 'DSPGAME')
+}
+
+function Get-IcarusState {
+    $gamePids = @(Get-Process -Name 'DSPGAME' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $items = @()
+    foreach ($s in @(Get-IcarusSidecars)) {
+        $items += [pscustomobject]@{
+            Pid       = $s.Pid
+            ParentPid = $s.ParentPid
+            Attached  = (Test-IcarusParentAlive -ParentPid $s.ParentPid)
+        }
+    }
+    $rt = Get-IcarusRuntime
+    $rtAlive = $false
+    if ($null -ne $rt -and $rt.Pid -gt 0) { $rtAlive = [bool](Get-Process -Id $rt.Pid -ErrorAction SilentlyContinue) }
+    $portOwner = 0
+    try {
+        $conn = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $conn) { $portOwner = [int]$conn.OwningProcess }
+    }
+    catch { }
+    [pscustomobject]@{
+        GamePids     = $gamePids
+        Sidecars     = $items
+        Runtime      = $rt
+        RuntimeAlive = $rtAlive
+        PortOwner    = $portOwner
+        Log          = (Get-IcarusLogFacts)
+    }
+}
+
+function Show-IcarusStatus {
+    param($State)
+    Head "IcarusII sidecar (127.0.0.1:8765)"
+    if ($State.GamePids.Count -gt 0) { Good ("game running: pid " + ($State.GamePids -join ', ')) }
+    else { Warn "the game is not running (no game to attach the sidecar to)" }
+
+    if ($State.Sidecars.Count -eq 0) { Warn "no icarus-ii-sidecar.exe process" }
+    foreach ($s in $State.Sidecars) {
+        if ($s.Attached) { Good ("sidecar pid " + $s.Pid + ": attached to live game pid " + $s.ParentPid) }
+        else { Bad ("sidecar pid " + $s.Pid + ": ORPHAN (parent pid " + $s.ParentPid + " is gone)") }
+    }
+
+    if ($null -eq $State.Runtime) { Warn "no runtime.json under %APPDATA%\icarus-ii" }
+    else {
+        $tail = "pid=" + $State.Runtime.Pid + " port=" + $State.Runtime.Port + " startedAt=" + $State.Runtime.StartedAt
+        if ($State.RuntimeAlive) { Good ("runtime.json: " + $tail + " (alive)") }
+        else { Warn ("runtime.json: " + $tail + " (STALE: that process is gone)") }
+    }
+
+    if ($State.PortOwner -gt 0) {
+        $isSidecar = @($State.Sidecars | Where-Object { $_.Pid -eq $State.PortOwner }).Count -gt 0
+        if ($isSidecar) { Info ("port 8765: held by sidecar pid " + $State.PortOwner) }
+        else { Bad ("port 8765: held by pid " + $State.PortOwner + ", which is not an icarus sidecar") }
+    }
+    else { Info "port 8765: free" }
+
+    $f = $State.Log
+    if ($f.ConfigReady) { Good ("game log: config ready (provider=" + $f.Provider + ", model=" + $f.Model + ") -> the API key is in effect") }
+    else { Warn "game log: no 'ready (provider=..., model=...)' line yet (open the IcarusII model page in game once)" }
+    if ($f.AddrInUse -or $f.PrepFailed) { Warn "game log: the sidecar failed to start (EADDRINUSE / exit=1) - clear the orphan, then restart the game" }
+
+    $orphans = @($State.Sidecars | Where-Object { -not $_.Attached })
+    if ($orphans.Count -gt 0) {
+        Info ""
+        Info "  fix: tools\dev-loop.ps1 -Mode icarus -Fix   (stop the orphan, drop stale runtime.json)"
+    }
+}
+
+function Clear-IcarusOrphans {
+    $killed = @()
+    $failed = @()
+    foreach ($s in @(Get-IcarusSidecars)) {
+        if (Test-IcarusParentAlive -ParentPid $s.ParentPid) { continue }
+        try {
+            Stop-Process -Id $s.Pid -Force -ErrorAction Stop
+            $killed += $s.Pid
+        }
+        catch { $failed += $s.Pid }
+    }
+    $removed = $false
+    $present = $false
+    $rt = Get-IcarusRuntime
+    if ($null -ne $rt) {
+        $present = $true
+        $alive = [bool](Get-Process -Id $rt.Pid -ErrorAction SilentlyContinue)
+        if (-not $alive) {
+            try { Remove-Item -Path $rt.Path -Force -ErrorAction Stop; $removed = $true; $present = $false } catch { }
+        }
+    }
+    [pscustomobject]@{ Killed = $killed; Failed = $failed; RuntimeRemoved = $removed; RuntimePresent = $present }
 }
 
 function Wait-Bridge {
@@ -373,6 +565,9 @@ public class DspWin32 {
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, IntPtr e);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
 }
@@ -533,6 +728,104 @@ function Invoke-GameKey {
     return $true
 }
 
+function Get-GameWindowShape {
+    param($Window)
+    $style = [DspWin32]::GetWindowLong($Window.Hwnd, -16)
+    # Borderless fullscreen (Unity FullScreenWindow) is a WS_POPUP window: no WS_CAPTION bits.
+    $captioned = (($style -band 0x00C00000) -ne 0)
+    [pscustomobject]@{
+        Hwnd      = $Window.Hwnd
+        Style     = $style
+        Captioned = $captioned
+        Left      = $Window.Left
+        Top       = $Window.Top
+        Width     = $Window.Width
+        Height    = $Window.Height
+    }
+}
+
+function Invoke-GameToggleMode {
+    param($Window)
+    [void][DspWin32]::SetForegroundWindow($Window.Hwnd)
+    Start-Sleep -Milliseconds 500
+    [DspWin32]::keybd_event(0x12, 0, 0, [IntPtr]::Zero)     # Alt down
+    Start-Sleep -Milliseconds 80
+    [DspWin32]::keybd_event(0x0D, 0, 0, [IntPtr]::Zero)     # Enter down
+    Start-Sleep -Milliseconds 120
+    [DspWin32]::keybd_event(0x0D, 0, 2, [IntPtr]::Zero)     # Enter up
+    Start-Sleep -Milliseconds 80
+    [DspWin32]::keybd_event(0x12, 0, 2, [IntPtr]::Zero)     # Alt up
+    Start-Sleep -Milliseconds 1800
+}
+
+function Invoke-Silent {
+    Head 'silent mode: keep the game running off-screen'
+    $win = Get-GameWindow
+    if ($null -eq $win) { Bad 'the game is not running (start it with -Mode up first)'; exit 2 }
+    $shape = Get-GameWindowShape -Window $win
+    if (-not $shape.Captioned) {
+        Info '  the game is in borderless fullscreen; asking it to switch to windowed with Alt+Enter'
+        Invoke-GameToggleMode -Window $win
+        $win = Get-GameWindow
+        if ($null -eq $win) { Bad 'the game window disappeared after Alt+Enter'; exit 2 }
+        $shape = Get-GameWindowShape -Window $win
+    }
+    if (-not $shape.Captioned) {
+        Bad 'still borderless fullscreen: this build did not accept Alt+Enter'
+        Info '  switch it once by hand: Settings -> Picture -> Display mode -> Windowed, then rerun -Mode silent'
+        exit 2
+    }
+    # D-B6: place the window left of the WHOLE virtual desktop (SM_XVIRTUALSCREEN), so a
+    # secondary monitor to the left of the primary does not keep it visible.
+    $vx = [DspWin32]::GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
+    $vy = [DspWin32]::GetSystemMetrics(77)   # SM_YVIRTUALSCREEN
+    $x = $vx - $shape.Width - 60
+    $y = $vy + 40
+    [void][DspWin32]::SetWindowPos($win.Hwnd, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+    Start-Sleep -Milliseconds 700
+    $after = Get-GameWindow
+    if ($null -eq $after) { Bad 'the game window disappeared after moving it'; exit 2 }
+    if ($after.Left -gt ($vx - 50)) { Warn ('the window did not move fully off-screen; it is at ' + $after.Left + ',' + $after.Top) }
+    Good ('silent: the game window is off-screen at ' + $after.Left + ',' + $after.Top + ' (' + $after.Width + 'x' + $after.Height + ')')
+    Info '  the game keeps running and the bridge keeps answering: use the MCP tools or -Mode status'
+    Info '  restore with: -Mode show   (pixel click/key need the window back on screen)'
+}
+
+function Invoke-Show {
+    Head 'show mode: bring the game window back on screen'
+    $win = Get-GameWindow
+    if ($null -eq $win) { Bad 'the game is not running'; exit 2 }
+    $sw = [DspWin32]::GetSystemMetrics(0)
+    $sh = [DspWin32]::GetSystemMetrics(1)
+    $x = [int](($sw - $win.Width) / 2)
+    $y = [int](($sh - $win.Height) / 2)
+    [void][DspWin32]::SetWindowPos($win.Hwnd, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004)
+    [void][DspWin32]::SetForegroundWindow($win.Hwnd)
+    Start-Sleep -Milliseconds 600
+    $after = Get-GameWindow
+    Good ('shown: the game window is at ' + $after.Left + ',' + $after.Top + ' (' + $after.Width + 'x' + $after.Height + ')')
+    Info '  run -Mode fullscreen to go back to borderless fullscreen'
+}
+
+function Invoke-Fullscreen {
+    Head 'fullscreen mode: restore borderless fullscreen'
+    $win = Get-GameWindow
+    if ($null -eq $win) { Bad 'the game is not running'; exit 2 }
+    $shape = Get-GameWindowShape -Window $win
+    if ($shape.Captioned) {
+        Invoke-GameToggleMode -Window $win
+        $win = Get-GameWindow
+        if ($null -eq $win) { Bad 'the game window disappeared after Alt+Enter'; exit 2 }
+        $shape = Get-GameWindowShape -Window $win
+    }
+    if ($shape.Captioned) {
+        Bad 'still windowed: this build did not accept Alt+Enter'
+        Info '  switch it by hand: Settings -> Picture -> Display mode -> Borderless fullscreen'
+        exit 2
+    }
+    Good ('fullscreen: borderless fullscreen restored (' + $shape.Width + 'x' + $shape.Height + ')')
+}
+
 function Invoke-Shot {
     Head "screenshot the game window"
     $path = $Out
@@ -585,6 +878,12 @@ function Show-Status {
         }
     }
 
+    $gamePids = @($procs | ForEach-Object { $_.Id })
+    $sidecarOrphans = @(Get-IcarusSidecars | Where-Object { $gamePids -notcontains $_.ParentPid })
+    if ($sidecarOrphans.Count -gt 0) {
+        Warn ("IcarusII sidecar pid " + (($sidecarOrphans | ForEach-Object { $_.Pid }) -join ', ') + " is orphaned and holds 127.0.0.1:8765 - fix: dev-loop.ps1 -Mode icarus -Fix")
+    }
+
     $rt = Get-RuntimeInfo
     if ($null -eq $rt) {
         Warn "no runtime.json found (the in-game bridge has not started)"
@@ -628,13 +927,59 @@ function Invoke-Verify {
     return $false
 }
 
+function Set-BridgeCfgKey {
+    param([string]$Key, [string]$Value)
+    $dir = Split-Path $bridgeCfgPath -Parent
+    if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    if (-not (Test-Path $bridgeCfgPath)) {
+        $init = "[Bridge]`r`n`r`n" + $Key + " = " + $Value + "`r`n"
+        [System.IO.File]::WriteAllText($bridgeCfgPath, $init, $utf8NoBom)
+        Good ("created cfg with [Bridge] " + $Key + " = " + $Value)
+        return
+    }
+    $text = Get-Content $bridgeCfgPath -Raw -Encoding UTF8
+    $pattern = '(?m)^(\s*' + [regex]::Escape($Key) + '\s*=)[^\r\n]*'
+    if ([regex]::IsMatch($text, $pattern)) {
+        $new = [regex]::Replace($text, $pattern, ('${1} ' + $Value))
+    }
+    elseif ($text -match '(?m)^\s*\[Bridge\]\s*\r?$') {
+        $new = [regex]::Replace($text, '(?m)^(\s*\[Bridge\]\s*\r?\n)', ('${1}' + $Key + ' = ' + $Value + "`r`n"), 1)
+    }
+    else {
+        $new = $text.TrimEnd() + "`r`n`r`n[Bridge]`r`n" + $Key + " = " + $Value + "`r`n"
+    }
+    if ($new -ne $text) {
+        [System.IO.File]::WriteAllText($bridgeCfgPath, $new, $utf8NoBom)
+    }
+    Good ("set [Bridge] " + $Key + " = " + $Value)
+}
+
+function Apply-LaunchCfg {
+    if ($Background) {
+        Set-BridgeCfgKey -Key 'KeepRunningInBackground' -Value 'true'
+        Set-BridgeCfgKey -Key 'MuteInBackground' -Value 'true'
+        Set-BridgeCfgKey -Key 'BackgroundOnStartup' -Value 'true'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LoadSave)) {
+        $val = $LoadSave.Trim()
+        if ($val -eq 'none' -or $val -eq 'off' -or $val -eq 'clear') { $val = '' }
+        Set-BridgeCfgKey -Key 'AutoLoadSave' -Value $val
+        Set-BridgeCfgKey -Key 'AutoLoadOnce' -Value 'true'
+    }
+}
+
 function Invoke-Up {
     param([bool]$NeedSave = $false)
     Head "bring up the debug environment"
+    Apply-LaunchCfg
     if (Test-Path $gameLogPath) {
         $a = Archive-Log -Tag 'previous'
         if ($a) { Info ("  archived previous log: " + $a) }
     }
+    $icarus = Clear-IcarusOrphans
+    if ($icarus.Killed.Count -gt 0) { Warn ("cleared orphan IcarusII sidecar(s): " + ($icarus.Killed -join ', ')) }
+    if ($icarus.RuntimeRemoved) { Info "  removed stale %APPDATA%\icarus-ii\runtime.json" }
     if (-not (Start-Game)) { return $false }
     $ok = Wait-Bridge -WaitSeconds $TimeoutSec -NeedSave $NeedSave -GraceSec $GraceSec
     $rt = Get-RuntimeInfo
@@ -662,13 +1007,266 @@ function Set-WritesMode {
     $text = Get-Content $bridgeCfgPath -Raw -Encoding UTF8
     $new = $text -replace '(?m)^(\s*AllowWrites\s*=\s*)(true|false)', ('${1}' + $want)
     if ($new -eq $text) { Warn ("AllowWrites was already " + $want + " (or the key was not found)") ; return }
-    Set-Content -Path $bridgeCfgPath -Value $new -Encoding UTF8 -NoNewline
-    Good ("set [Bridge] AllowWrites = " + $want + " (takes effect the next time the game starts)")
+    # D-B6: PS 5.1 "-Encoding UTF8" writes a BOM; BepInEx's INI parser did not like it. Use
+    # .NET UTF8Encoding($false) so the cfg stays BOM-less.
+    [System.IO.File]::WriteAllText($bridgeCfgPath, $new, (New-Object System.Text.UTF8Encoding($false)))
+    Good ("set [Bridge] AllowWrites = " + $want + " (hot-reloaded within ~2 s, no restart needed)")
+}
+
+# ------------------------------------------------------------------ doctor
+# Offline preflight: everything here is answerable without the game running, and every
+# check points at the same failure this package already hit once (a loader/core rollback
+# that made BepInEx silently not inject, or the plugin silently not load).
+
+function Get-FileVersionText([string]$Path) {
+    try { return (Get-Item $Path).VersionInfo.FileVersion } catch { return '' }
+}
+
+function Test-PortInUse([int]$Port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+        if (-not $iar.AsyncWaitHandle.WaitOne(300)) { return $false }
+        try { $client.EndConnect($iar) } catch { return $false }
+        return $true
+    }
+    catch { return $false }
+    finally { $client.Close() }
+}
+
+function Get-BridgeConfigValue([string]$Text, [string]$Key) {
+    $m = [regex]::Match($Text, '(?mi)^\s*' + [regex]::Escape($Key) + '\s*=\s*(.+?)\s*$')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ''
+}
+
+function Show-Doctor {
+    Head "doctor: installed environment (no game required)"
+    $payload = Join-Path $repoRoot 'game-side-patch'
+    $payloadCore = Join-Path $payload 'BepInEx\core'
+    $installedCore = Join-Path $GameDir 'BepInEx\core'
+    $fail = 0
+    $advisory = 0
+
+    Info ("  game    : " + $GameDir)
+    Info ("  payload : " + $payload)
+
+    # ---- 1. the game itself
+    $exe = Join-Path $GameDir 'DSPGAME.exe'
+    if (Test-Path $exe) {
+        Good ("DSPGAME.exe present (file version " + (Get-FileVersionText $exe) + ")")
+    }
+    else { Bad "DSPGAME.exe is missing from the game directory"; $fail++ }
+
+    # ---- 2. the Doorstop loader files must equal the shipped payload
+    # The payload ships ONE loader generation (currently Doorstop 3.4.0 + BepInEx 5.4.17);
+    # a mixed set (e.g. Doorstop 4 winhttp.dll with a Doorstop 3 ini) fails SILENTLY on
+    # Unity 2022 -- the game starts vanilla and no log is written at all.
+    $payloadIni = Join-Path $payload 'doorstop_config.ini'
+    $payloadDialect = ''
+    if (Test-Path $payloadIni) {
+        $pi = Get-Content $payloadIni -Raw
+        if ($pi -match '(?m)^\s*\[UnityDoorstop\]') { $payloadDialect = '3' }
+        elseif ($pi -match 'target_assembly') { $payloadDialect = '4' }
+    }
+    $loaderBad = @()
+    foreach ($name in @('winhttp.dll', 'doorstop_config.ini', 'changelog.txt')) {
+        $inst = Join-Path $GameDir $name
+        $want = Join-Path $payload $name
+        if (-not (Test-Path $inst)) {
+            $loaderBad += $name
+            Bad ($name + " is missing (the Doorstop loader was never installed)")
+            continue
+        }
+        if (-not (Test-Path $want)) { continue }
+        $hInst = (Get-FileHash $inst -Algorithm SHA256).Hash
+        $hWant = (Get-FileHash $want -Algorithm SHA256).Hash
+        if ($hInst -eq $hWant) {
+            Good ($name + " matches the shipped Doorstop payload (" + (Get-Item $inst).Length + " bytes)")
+        }
+        else {
+            $loaderBad += $name
+            Bad ($name + " differs from the payload (" + (Get-Item $inst).Length + " bytes): the loader was replaced or rolled back")
+        }
+    }
+    if ($loaderBad.Count -gt 0) {
+        $fail++
+        Info "        fix: run tools\install-game-side.ps1 (it backs up the current files first)"
+    }
+
+    # ---- 3. the doorstop config must speak the payload's dialect (Doorstop 3 vs 4)
+    $ini = Join-Path $GameDir 'doorstop_config.ini'
+    if (Test-Path $ini) {
+        $iniText = Get-Content $ini -Raw
+        $instDialect = ''
+        if ($iniText -match '(?m)^\s*\[UnityDoorstop\]') { $instDialect = '3' }
+        elseif ($iniText -match 'target_assembly') { $instDialect = '4' }
+        if ($instDialect -and $payloadDialect -and ($instDialect -ne $payloadDialect)) {
+            Bad ("doorstop_config.ini is Doorstop " + $instDialect + " format but the shipped payload is Doorstop " + $payloadDialect + ": loader and config are from different generations, injection fails silently")
+            $fail++
+        }
+        elseif ($instDialect) { Good ("doorstop_config.ini is Doorstop " + $instDialect + " format (matches the shipped payload)") }
+        else { Warn "doorstop_config.ini has no recognisable Doorstop section: unexpected format"; $advisory++ }
+        if (($iniText -match 'targetAssembly\s*=\s*BepInEx\\core\\BepInEx\.Preloader\.dll') -or
+            ($iniText -match 'target_assembly\s*=\s*BepInEx\\core\\BepInEx\.Preloader\.dll')) {
+            Good "the config points at BepInEx\core\BepInEx.Preloader.dll"
+        }
+        else {
+            Warn "doorstop_config.ini does not point at BepInEx\core\BepInEx.Preloader.dll"
+            $advisory++
+        }
+        $dv = Join-Path $GameDir '.doorstop_version'
+        if (Test-Path $dv) { Info ("        .doorstop_version: " + ((Get-Content $dv -Raw).Trim()) + " (leftover marker, ignored by the Doorstop 3 loader)") }
+    }
+
+    # ---- 4. the BepInEx core must match the payload (5.4.x)
+    if (Test-Path $installedCore) {
+        $payloadFiles = @(Get-ChildItem $payloadCore -File -ErrorAction SilentlyContinue)
+        $missing = @()
+        foreach ($f in $payloadFiles) {
+            if (-not (Test-Path (Join-Path $installedCore $f.Name))) { $missing += $f.Name }
+        }
+        if ($missing.Count -eq 0) { Good ("all " + $payloadFiles.Count + " payload core files are present") }
+        else {
+            Bad ("the installed BepInEx core is missing " + $missing.Count + " payload file(s): " + ($missing -join ', '))
+            $fail++
+        }
+
+        $coreDll = Join-Path $installedCore 'BepInEx.dll'
+        $payloadDll = Join-Path $payloadCore 'BepInEx.dll'
+        if ((Test-Path $coreDll) -and (Test-Path $payloadDll)) {
+            $v = Get-FileVersionText $coreDll
+            $same = ((Get-FileHash $coreDll -Algorithm SHA256).Hash -eq (Get-FileHash $payloadDll -Algorithm SHA256).Hash)
+            if ($same) { Good ("BepInEx core matches the payload (version " + $v + ")") }
+            else { Warn ("BepInEx core differs from the payload (installed version " + $v + "): mixed versions can fail silently on Unity 2022"); $advisory++ }
+        }
+    }
+    else { Bad "BepInEx\core is missing (BepInEx is not installed in the game directory)"; $fail++ }
+
+    # ---- 5. the bridge plugin: installed dll vs local build vs payload
+    $pluginDll = Join-Path $GameDir 'BepInEx\plugins\DspBridge\DspBridge.dll'
+    $buildDll = Join-Path $repoRoot 'DspBridge\bin\Release\DspBridge.dll'
+    $payloadPlugin = Join-Path $payload 'BepInEx\plugins\DspBridge\DspBridge.dll'
+    if (Test-Path $pluginDll) {
+        $hInst = (Get-FileHash $pluginDll -Algorithm SHA256).Hash
+        $hBuild = ''
+        if (Test-Path $buildDll) { $hBuild = (Get-FileHash $buildDll -Algorithm SHA256).Hash }
+        $hPayload = ''
+        if (Test-Path $payloadPlugin) { $hPayload = (Get-FileHash $payloadPlugin -Algorithm SHA256).Hash }
+        if ($hBuild -and $hInst -eq $hBuild) {
+            Good ("DspBridge.dll matches the local Release build (" + (Get-Item $pluginDll).Length + " bytes)")
+        }
+        elseif ($hPayload -and $hInst -eq $hPayload) {
+            Warn "DspBridge.dll matches the shipped payload but not the local build: run tools\build-and-deploy.ps1 to redeploy the current source"
+            $advisory++
+        }
+        else { Bad "DspBridge.dll matches neither the local build nor the payload (stale or hand-edited)"; $fail++ }
+    }
+    else {
+        Bad "BepInEx\plugins\DspBridge\DspBridge.dll is missing (the bridge will not load)"
+        Info "        fix: run tools\build-and-deploy.ps1"
+        $fail++
+    }
+
+    $mcpDll = Join-Path $repoRoot 'DspMcpBridge\bin\Release\net10.0\DspMcpBridge.dll'
+    $launcher = Join-Path $PSScriptRoot 'run-dsp-mcp.cmd'
+    if ((Test-Path $mcpDll) -and (Test-Path $launcher)) {
+        Good "MCP server built (DspMcpBridge.dll) and launcher present (run-dsp-mcp.cmd)"
+    }
+    else { Bad "the MCP server build and/or tools\run-dsp-mcp.cmd is missing; run tools\setup-machine.ps1"; $fail++ }
+
+    # ---- 6. bridge config + port
+    $port = 17890
+    if (Test-Path $bridgeCfgPath) {
+        $cfgText = Get-Content $bridgeCfgPath -Raw
+        $cfgPort = Get-BridgeConfigValue -Text $cfgText -Key 'Port'
+        $cfgWrites = Get-BridgeConfigValue -Text $cfgText -Key 'AllowWrites'
+        if ($cfgPort -match '^\d+$') { $port = [int]$cfgPort }
+        Good ("bridge config present: Port=" + $port + " AllowWrites=" + $cfgWrites)
+        if ($cfgWrites -eq 'true') { Warn "AllowWrites=true: /command is armed (fine while debugging, switch it back to false afterwards)"; $advisory++ }
+    }
+    else { Warn "no bridge config yet (written on the first start; defaults: Port=17890, AllowWrites=false)"; $advisory++ }
+    # ---- 7. runtime.json freshness (checked before the port so a live game is not flagged as a conflict)
+    $rt = Get-RuntimeInfo
+    $runtimeLive = ($null -ne $rt) -and (Test-GameProcess -ProcessId ([int]$rt.pid))
+    if ($null -eq $rt) { Good "no runtime.json (nothing stale; the bridge writes it once the game is up)" }
+    elseif ($runtimeLive) {
+        Good ("runtime.json describes the live game: pid=" + $rt.pid + " port=" + $rt.port)
+    }
+    else { Warn ("runtime.json is stale: pid " + $rt.pid + " is not running (a clean exit now deletes it)"); $advisory++ }
+
+    if (Test-PortInUse -Port $port) {
+        if ($runtimeLive -and ([int]$rt.port -eq $port)) {
+            Good ("port " + $port + " is in use by the live game described by runtime.json")
+        }
+        else {
+            Bad ("port " + $port + " is already in use (another game instance or a leftover process)")
+            Info "        fix: tools\dev-loop.ps1 -Mode down, then -Mode up"
+            $fail++
+        }
+    }
+    else { Good ("port " + $port + " is free") }
+
+    # ---- 8. log evidence from previous runs (a loaded bridge used to be visible only here)
+    $evidence = ''
+    $candidates = @()
+    if (Test-Path $gameLogPath) { $candidates += (Get-Item $gameLogPath) }
+    $candidates += @(Get-ChildItem $logArchiveDir -Filter 'LogOutput-*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+    foreach ($c in $candidates) {
+        $all = Get-Content $c.FullName -Raw
+        if ($all -match '\[DspBridge\].*http://127\.0\.0\.1:') { $evidence = $c.FullName + " (bridge listened)"; break }
+        if ($all -match '\[DspBridge\]') { $evidence = $c.FullName + " ([DspBridge] lines present)"; break }
+    }
+    if ($evidence) { Good ("log evidence: " + $evidence) }
+    else { Warn "no log with a [DspBridge] line yet: start the game once (tools\dev-loop.ps1 -Mode up)"; $advisory++ }
+
+    # ---- 9. r2modman profiles would overwrite the game directory on Start modded
+    $profilesRoot = Join-Path $realAppData 'r2modmanPlus-local\DysonSphereProgram\profiles'
+    if (Test-Path $profilesRoot) {
+        $profiles = @(Get-ChildItem $profilesRoot -Directory -ErrorAction SilentlyContinue)
+        Info ("  r2modman: " + $profiles.Count + " profile(s) under " + $profilesRoot)
+        foreach ($p in $profiles) {
+            $pWinhttp = Join-Path $p.FullName 'winhttp.dll'
+            $pCore = Join-Path $p.FullName 'BepInEx\core\BepInEx.dll'
+            $pPlugin = Join-Path $p.FullName 'BepInEx\plugins\DspBridge\DspBridge.dll'
+            $pVer = '?'
+            if (Test-Path $pCore) { $pVer = Get-FileVersionText $pCore }
+            $pSize = 0
+            if (Test-Path $pWinhttp) { $pSize = (Get-Item $pWinhttp).Length }
+            if (Test-Path $pPlugin) {
+                # D-B6: $pluginDll may be missing (bridge not deployed); do not let Get-FileHash
+                # throw and abort Show-Doctor midway.
+                if (Test-Path $pluginDll) {
+                    $same = ((Get-FileHash $pPlugin -Algorithm SHA256).Hash -eq (Get-FileHash $pluginDll -Algorithm SHA256).Hash)
+                    if ($same) { Good ("profile '" + $p.Name + "' carries the same DspBridge.dll (safe for r2modman launches)") }
+                    else { Warn ("profile '" + $p.Name + "' carries a different DspBridge.dll: run tools\install-r2modman-profile.ps1 -Profile '" + $p.Name + "'"); $advisory++ }
+                }
+                else {
+                    Warn ("profile '" + $p.Name + "' carries DspBridge.dll but the game directory has none: run tools\build-and-deploy.ps1"); $advisory++
+                }
+            }
+            else {
+                Warn ("profile '" + $p.Name + "' has no DspBridge plugin (BepInEx " + $pVer + ", winhttp " + $pSize + " bytes): Start modded rebuilds the game directory from this profile and the bridge disappears")
+                $advisory++
+            }
+        }
+    }
+    else { Info "  r2modman: no DSP profile directory found (Steam launches only)" }
+
+    Info ""
+    if ($fail -eq 0) {
+        if ($advisory -eq 0) { Good "DOCTOR OK: environment matches the shipped layout, no advisories." }
+        else { Good ("DOCTOR OK: no blocking problems (" + $advisory + " advisory item(s) above).") }
+        return $true
+    }
+    Bad ("DOCTOR FAILED: " + $fail + " blocking problem(s) above.")
+    return $false
 }
 
 # ------------------------------------------------------------------ dispatch
 switch ($Mode) {
     'status' { Show-Status }
+    'doctor' { if (-not (Show-Doctor)) { exit 1 } }
     'log' {
         Head "BepInEx log"
         Show-Log -WantLines $Lines -Pattern $Filter -Index $Back -Stream ([bool]$Follow)
@@ -686,6 +1284,9 @@ switch ($Mode) {
         if (-not (Stop-Game)) { exit 1 }
         $a = Archive-Log -Tag 'final' -GameProcessId $gamePid
         if ($a) { Info ("  archived final log: " + $a) }
+        $icarus = Clear-IcarusOrphans
+        if ($icarus.Killed.Count -gt 0) { Info ("  cleared IcarusII sidecar(s) left behind: " + ($icarus.Killed -join ', ')) }
+        if ($icarus.RuntimeRemoved) { Info "  removed stale %APPDATA%\icarus-ii\runtime.json" }
     }
     'restart' {
         Set-WritesMode -Setting $Writes
@@ -704,6 +1305,27 @@ switch ($Mode) {
     'shot' { Initialize-DspWin32; Invoke-Shot }
     'click' { Initialize-DspWin32; Invoke-Click }
     'key' { Initialize-DspWin32; Invoke-Keystroke }
+    'silent' { Initialize-DspWin32; Invoke-Silent }
+    'show' { Initialize-DspWin32; Invoke-Show }
+    'fullscreen' { Initialize-DspWin32; Invoke-Fullscreen }
+    'icarus' {
+        Show-IcarusStatus -State (Get-IcarusState)
+        if ($Fix) {
+            Head "clear orphan IcarusII sidecar(s)"
+            $c = Clear-IcarusOrphans
+            if ($c.Killed.Count -gt 0) { Good ("stopped pid " + ($c.Killed -join ', ')) } else { Info "  nothing to stop" }
+            if ($c.Failed.Count -gt 0) { Warn ("could not stop pid " + ($c.Failed -join ', ') + " (access denied?)") }
+            if ($c.RuntimeRemoved) { Good "removed stale runtime.json" }
+            elseif ($c.RuntimePresent) { Info "  runtime.json describes a live sidecar (left as is)" }
+            else { Info "  no runtime.json to remove" }
+            Show-IcarusStatus -State (Get-IcarusState)
+            if (Test-GameProcess) { Info "  the game is running: run -Mode restart so IcarusII spawns a fresh sidecar on 8765" }
+        }
+        else {
+            Info ""
+            Info "  add -Fix to stop orphan sidecar(s) and remove a stale runtime.json"
+        }
+    }
     'watch' {
         Set-WritesMode -Setting $Writes
         Head "watchdog (Ctrl+C to stop)"

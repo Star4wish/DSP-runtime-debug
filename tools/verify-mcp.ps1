@@ -173,12 +173,28 @@ $names = @($tools.result.tools | ForEach-Object { $_.name })
 Write-Host ("  tools: " + ($names -join ', '))
 Assert-That 'tools/list returns tools' ($names.Count -gt 0)
 $expectedTools = @('dsp_health', 'dsp_get_state', 'dsp_get_catalog', 'dsp_get_planet_power',
-                   'dsp_list_planets', 'dsp_find_items', 'dsp_tail_log', 'dsp_get_audit', 'dsp_set_pause')
+                   'dsp_list_planets', 'dsp_find_items', 'dsp_tail_log', 'dsp_get_audit', 'dsp_set_pause',
+                   'dsp_get_perf', 'dsp_get_exceptions', 'dsp_list_plugins', 'dsp_inspect_patches',
+                   'dsp_inspect_belt_raw', 'dsp_game_get_overview', 'dsp_game_get_player',
+                   'dsp_game_get_planet', 'dsp_game_get_planets', 'dsp_game_get_power',
+                   'dsp_game_get_production', 'dsp_game_get_research', 'dsp_game_get_logistics',
+                   'dsp_game_get_entity', 'dsp_game_get_entities', 'dsp_game_trace_line',
+                   'dsp_game_export_prototypes', 'dsp_watch_entity', 'dsp_dev_take_item', 'dsp_step_ticks',
+                   'dsp_list_saves', 'dsp_load_save', 'dsp_save_game', 'dsp_set_window_mode')
 foreach ($expected in $expectedTools) {
     Assert-That ("tool present: " + $expected) ($names -contains $expected)
 }
+Assert-That 'tools/list exposes exactly 33 tools' ($names.Count -eq 33) ("got " + $names.Count)
 $pauseTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_set_pause' }
 Assert-That 'dsp_set_pause is annotated readOnlyHint=false' ($pauseTool.annotations.readOnlyHint -eq $false)
+$stepTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_step_ticks' }
+Assert-That 'dsp_step_ticks is annotated readOnlyHint=false' ($stepTool.annotations.readOnlyHint -eq $false)
+$loadTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_load_save' }
+Assert-That 'dsp_load_save is annotated readOnlyHint=false' ($loadTool.annotations.readOnlyHint -eq $false)
+$saveTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_save_game' }
+Assert-That 'dsp_save_game is annotated readOnlyHint=false' ($saveTool.annotations.readOnlyHint -eq $false)
+$winTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_set_window_mode' }
+Assert-That 'dsp_set_window_mode is annotated readOnlyHint=false' ($winTool.annotations.readOnlyHint -eq $false)
 
 # ---------------------------------------------------------------- resources/list
 $res = Send-Mcp -Method 'resources/list' -Params @{}
@@ -186,6 +202,8 @@ $uris = @($res.result.resources | ForEach-Object { $_.uri })
 Write-Host ("  resources: " + ($uris -join ', '))
 Assert-That 'resources/list exposes dsp://health' ($uris -contains 'dsp://health')
 Assert-That 'resources/list exposes dsp://state' ($uris -contains 'dsp://state')
+Assert-That 'resources/list exposes dsp://plugins' ($uris -contains 'dsp://plugins')
+Assert-That 'resources/list exposes dsp://exceptions' ($uris -contains 'dsp://exceptions')
 
 # ---------------------------------------------------------------- happy path (stub only)
 if (-not $Offline) {
@@ -205,9 +223,102 @@ if (-not $Offline) {
     $readHealth = Send-Mcp -Method 'resources/read' -Params @{ uri = 'dsp://health' }
     Assert-That 'resources/read dsp://health returns contents' ($null -ne $readHealth.result.contents)
 
+    # ---- new read tools (ported IcarusII + MOD diagnostics) ----
+    $entity = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_game_get_entity'; arguments = @{ entityId = 42 } }
+    $entityText = Get-ToolText $entity
+    Assert-That 'dsp_game_get_entity is not an error' ($entity.result.isError -ne $true) $entityText
+    Assert-That 'entity payload has per-slot gridCells with inc/filter' `
+                (($entityText -match 'gridCells') -and ($entityText -match '"inc"') -and ($entityText -match '"filter"')) $entityText
+    Assert-That 'entity payload exposes bans/lastEmptyItem/lastFullItem' `
+                (($entityText -match 'lastEmptyItem') -and ($entityText -match 'lastFullItem') -and ($entityText -match '"bans"')) $entityText
+    Assert-That 'station store inc is named inc, not inTransit' (($entityText -match '"inc"') -and ($entityText -notmatch 'inTransit')) $entityText
+
+    $belt = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_inspect_belt_raw'; arguments = @{ entityId = 42 } }
+    $beltText = Get-ToolText $belt
+    Assert-That 'dsp_inspect_belt_raw is not an error' ($belt.result.isError -ne $true) $beltText
+    Assert-That 'belt raw marks item==0 ghost cargo explicitly' (($beltText -match '"ghost"\s*:\s*true') -and ($beltText -match '"itemId"\s*:\s*0')) $beltText
+    Assert-That 'belt raw reports buffer index / inc / perItem' `
+                (($beltText -match 'bufferIndex') -and ($beltText -match 'markerIndex') -and ($beltText -match 'perItem')) $beltText
+
+    $perf = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_get_perf'; arguments = @{} }
+    $perfText = Get-ToolText $perf
+    Assert-That 'dsp_get_perf is not an error' ($perf.result.isError -ne $true) $perfText
+    Assert-That 'perf payload has fps/ups/GC counters' `
+                (($perfText -match '"fps"') -and ($perfText -match '"ups"') -and ($perfText -match 'gcHeapBytes')) $perfText
+
+    $exceptions = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_get_exceptions'; arguments = @{ limit = 5 } }
+    $excText = Get-ToolText $exceptions
+    Assert-That 'dsp_get_exceptions is not an error' ($exceptions.result.isError -ne $true) $excText
+    Assert-That 'exceptions payload has aggregated entries' (($excText -match '"entries"') -and ($excText -match '"count"')) $excText
+
+    $plugins = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_list_plugins'; arguments = @{} }
+    $pluginsText = Get-ToolText $plugins
+    Assert-That 'dsp_list_plugins is not an error' ($plugins.result.isError -ne $true) $pluginsText
+    Assert-That 'plugin list includes guid/version' (($pluginsText -match 'org.yourname.dspbridge') -and ($pluginsText -match '"version"')) $pluginsText
+
+    $patches = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_inspect_patches'; arguments = @{ ownerContains = 'dspbridge' } }
+    $patchText = Get-ToolText $patches
+    Assert-That 'dsp_inspect_patches is not an error' ($patches.result.isError -ne $true) $patchText
+    Assert-That 'patch payload has kind/owner/priority/patchMethod' `
+                (($patchText -match '"kind"\s*:\s*"prefix"') -and ($patchText -match '"owner"') -and ($patchText -match '"priority"') -and ($patchText -match 'patchMethod')) $patchText
+
+    $overview = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_game_get_overview'; arguments = @{} }
+    Assert-That 'dsp_game_get_overview is not an error' ($overview.result.isError -ne $true) (Get-ToolText $overview)
+
+    $export = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_game_export_prototypes'; arguments = @{ set = 'items'; nameContains = 'Iron'; limit = 5 } }
+    $exportText = Get-ToolText $export
+    Assert-That 'dsp_game_export_prototypes is not an error' ($export.result.isError -ne $true) $exportText
+    Assert-That 'export rows include iconIndex check fields' `
+                (($exportText -match 'iconIndex') -and ($exportText -match 'iconRenderable') -and ($exportText -match 'iconMappingIndex')) $exportText
+
+    $watch = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_watch_entity'; arguments = @{ entityId = 42; ticks = 2 } }
+    $watchText = Get-ToolText $watch
+    Assert-That 'dsp_watch_entity is not an error' ($watch.result.isError -ne $true) $watchText
+    Assert-That 'watch payload has samples and per-frame delta' `
+                (($watchText -match '"samples"') -and ($watchText -match '"delta"') -and ($watchText -match 'samplesTaken')) $watchText
+
+    $step = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_step_ticks'; arguments = @{ count = 5 } }
+    $stepText = Get-ToolText $step
+    Assert-That 'dsp_step_ticks stub call succeeds and is not pre-blocked' ($step.result.isError -ne $true) $stepText
+    Assert-That 'step_ticks payload reports advancedTicks and auto re-pause' `
+                (($stepText -match 'advancedTicks') -and ($stepText -match 'pausedAfter')) $stepText
+
+    $take = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_dev_take_item'; arguments = @{ entityId = 42; itemId = 1104; count = 3 } }
+    $takeText = Get-ToolText $take
+    Assert-That 'dsp_dev_take_item stub call succeeds and is not pre-blocked' ($take.result.isError -ne $true) $takeText
+    Assert-That 'dev_take_item payload reports remainder/returned/inc fields' `
+                (($takeText -match '"remaining"') -and ($takeText -match '"returned"') -and ($takeText -match '"playerPoints"')) $takeText
+
+    # ---- Phase 1 background & save tools ----
+    $saves = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_list_saves'; arguments = @{} }
+    $savesText = Get-ToolText $saves
+    Assert-That 'dsp_list_saves is not an error' ($saves.result.isError -ne $true) $savesText
+    Assert-That 'list_saves payload reports latestSave and saves list' `
+                (($savesText -match 'latestSave') -and ($savesText -match '"isLatest"\s*:\s*true')) $savesText
+
+    $load = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_load_save'; arguments = @{ saveName = 'qs_quality_test'; discardCurrent = $true } }
+    $loadText = Get-ToolText $load
+    Assert-That 'dsp_load_save stub call succeeds' ($load.result.isError -ne $true) $loadText
+    Assert-That 'load_save payload reports gameLoaded and resolvedFrom' `
+                (($loadText -match '"gameLoaded"\s*:\s*true') -and ($loadText -match 'resolvedFrom')) $loadText
+
+    $save = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_save_game'; arguments = @{ saveName = 'qs_quality_test' } }
+    $saveText = Get-ToolText $save
+    Assert-That 'dsp_save_game stub call succeeds' ($save.result.isError -ne $true) $saveText
+    Assert-That 'save_game payload reports saved and fileSize' `
+                (($saveText -match '"saved"\s*:\s*true') -and ($saveText -match 'fileSize')) $saveText
+
+    $win = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_set_window_mode'; arguments = @{ mode = 'background' } }
+    $winText = Get-ToolText $win
+    Assert-That 'dsp_set_window_mode stub call succeeds' ($win.result.isError -ne $true) $winText
+    Assert-That 'set_window_mode payload reports mode and runInBackground' `
+                (($winText -match '"mode"\s*:\s*"background"') -and ($winText -match 'runInBackground')) $winText
+
     # ---- sanitization of untrusted game text ----
     $stateText = Get-ToolText $state
     $previewPath = Join-Path $DspWs 'tmp\dsp_state_probe.txt'
+    $previewDir = Split-Path $previewPath -Parent
+    if (-not (Test-Path $previewDir)) { New-Item -ItemType Directory -Force -Path $previewDir | Out-Null }
     $preview = $stateText
     if ($preview.Length -gt 600) { $preview = $preview.Substring(0, 600) }
     Set-Content -Path $previewPath -Value $preview -Encoding UTF8
@@ -233,12 +344,16 @@ if ($Offline) {
 }
 else {
     Assert-That 'STUB: refusal explains the AllowWrites switch' ($pauseText -match 'AllowWrites')
+    Assert-That 'STUB: write reached the bridge stub (not pre-blocked client-side)' ($pauseText -match '"stub"\s*:\s*true') $pauseText
 }
 
 # ---------------------------------------------------------------- degradation (offline only)
 if ($Offline) {
     foreach ($tool in @('dsp_health', 'dsp_get_state', 'dsp_get_catalog', 'dsp_find_items',
-                        'dsp_tail_log', 'dsp_get_audit', 'dsp_list_planets')) {
+                        'dsp_tail_log', 'dsp_get_audit', 'dsp_list_planets',
+                        'dsp_get_perf', 'dsp_get_exceptions', 'dsp_list_plugins', 'dsp_inspect_patches',
+                        'dsp_inspect_belt_raw', 'dsp_game_get_overview', 'dsp_game_get_entity',
+                        'dsp_watch_entity', 'dsp_list_saves')) {
         $r = Send-Mcp -Method 'tools/call' -Params @{ name = $tool; arguments = @{} }
         $text = Get-ToolText $r
         Assert-That ("OFFLINE: " + $tool + " is a tool error, not a protocol error") `

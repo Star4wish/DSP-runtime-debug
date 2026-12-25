@@ -70,12 +70,17 @@ namespace DspBridge
         public static string CatalogSummary()
             => "{\"items\":612,\"recipes\":401,\"techs\":214,\"models\":733}";
 
-        public static string QueryItems(int fromId, int limit, string nameContains)
-            => "{\"scannedFrom\":" + fromId + ",\"returned\":0,\"totalMatched\":0,\"items\":[]}";
+        public static string LocalPowerJson(int factoryIndex)
+            => "{\"stub\":\"power\",\"factoryIndex\":" + factoryIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}";
 
-        /// <summary>Game-data reader: not testable without the game, returns a clear marker.</summary>
-        public static string PowerOfFactory(object factory)
-            => "{\"available\":false,\"reason\":\"test_stub\"}";
+        public static string PlanetPowerJson(string planetId, int planetIndex)
+            => "{\"stub\":\"planet_power\",\"planetId\":" + Json.Str(planetId) + ",\"planetIndex\":" + planetIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}";
+
+        public static string ListPlanetsJson(string nameContains, int limit)
+            => "{\"stub\":\"planets\",\"limit\":" + limit.ToString(System.Globalization.CultureInfo.InvariantCulture) + "}";
+
+        public static string QueryItems(int fromId, int limit, string nameContains)
+            => "{\"scannedFrom\":0,\"requestedFromId\":" + fromId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"returned\":0,\"items\":[]}";
 
         /// <summary>Same contract as the real sanitizer: strip control characters, cap length.</summary>
         public static string Sanitize(string s)
@@ -90,5 +95,30 @@ namespace DspBridge
             }
             return sb.ToString();
         }
+    }
+
+    /// <summary>
+    /// Stand-in for the MOD diagnostics (real one needs BepInEx/Harmony/Unity). Only routing
+    /// and audit behaviour is asserted here; the live data is covered by verify-live.ps1.
+    /// </summary>
+    internal static class ModDiagnostics
+    {
+        public static string ListPluginsJson(DspBridge.JsonValue args) => "{\"stub\":\"plugins\"}";
+        public static string InspectPatchesJson(DspBridge.JsonValue args) => "{\"stub\":\"patches\"}";
+        public static string GetPerfJson(DspBridge.JsonValue args) => "{\"stub\":\"perf\"}";
+        public static string GetExceptionsJson(DspBridge.JsonValue args) => "{\"stub\":\"exceptions\"}";
+    }
+}
+
+namespace DspBridge.Tools
+{
+    // The real ModDiagnostics lives in DspBridge\Tools\ModDiagnostics.cs (needs BepInEx,
+    // Harmony and UnityEngine, so it is not compiled into this net10 test project).
+    internal static class ModDiagnostics
+    {
+        public static string ListPluginsJson(DspBridge.JsonValue args) => "{\"stub\":\"plugins\"}";
+        public static string InspectPatchesJson(DspBridge.JsonValue args) => "{\"stub\":\"patches\"}";
+        public static string GetPerfJson(DspBridge.JsonValue args) => "{\"stub\":\"perf\"}";
+        public static string GetExceptionsJson(DspBridge.JsonValue args) => "{\"stub\":\"exceptions\"}";
     }
 }

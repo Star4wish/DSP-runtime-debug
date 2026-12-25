@@ -39,7 +39,9 @@
     <!-- The real bridge sources, compiled as-is. -->
     <Compile Include="..\..\DspBridge\Json.cs" />
     <Compile Include="..\..\DspBridge\Reflect.cs" />
+    <Compile Include="..\..\DspBridge\ResultBox.cs" />
     <Compile Include="..\..\DspBridge\CommandRouter.cs" />
+    <Compile Include="..\..\DspBridge\Tools\DspToolCatalog.cs" />
   </ItemGroup>
 
 </Project>

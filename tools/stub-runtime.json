@@ -1,5 +1,5 @@
 {
-  "_comment": "Canned responses used by tools\\verify-mcp.ps1 to exercise the whole MCP layer without a running game. Values that are JSON strings are passed through verbatim, so they can carry deliberately nasty content (control characters / prompt-injection bait) to prove the sanitizer works.",
+  "_comment": "Canned responses used by tools\\verify-mcp.ps1 to exercise the whole MCP layer without a running game. Values that are JSON strings are passed through verbatim, so they can carry deliberately nasty content (control characters / prompt-injection bait) to prove the sanitizer works. Write ops return game-side errors here so the client-side write path (which StubMode does NOT pre-block, D-B5) can be verified end-to-end.",
 
   "get_health": {
     "status": "ok",
@@ -30,12 +30,12 @@
       "factory": { "index": 0, "entityCount": 812, "prebuildCount": 3, "craftCount": 41, "veinCount": 96, "enemyCount": 0 },
       "power": {
         "available": true, "networks": 1, "supply": 4200000000, "demand": 5100000000,
-        "served": 3900000000, "satisfactionRatio": 0.9286, "deficit": 1200000000,
+        "served": 3900000000, "satisfactionRatio": 0.7647, "loadRatio": 0.9286, "deficit": 1200000000,
         "accumulated": 88000000, "charging": 0, "discharging": 120000000,
         "generatorCount": 214, "consumerCount": 611, "nodeCount": 58
       }
     },
-    "power": { "available": true, "loadedFactories": 3, "supply": 9100000000, "demand": 10200000000, "served": 8900000000, "deficit": 1300000000, "satisfactionRatio": 0.978 },
+    "power": { "available": true, "loadedFactories": 3, "supply": 9100000000, "demand": 10200000000, "served": 8900000000, "deficit": 1300000000, "satisfactionRatio": 0.8725, "loadRatio": 0.978 },
     "research": { "techTotal": 214, "techUnlocked": 88, "hashUploaded": 4500000, "hashNeeded": 9100000, "recipesUnlocked": 121, "universeMatrixPointUploaded": 120034 },
     "catalog": { "items": 612, "recipes": 401, "techs": 214, "models": 733 },
     "snapshotTick": 12345678,
@@ -46,7 +46,7 @@
 
   "get_planet_power": {
     "schemaVersion": 1, "factoryIndex": 0, "planetId": 132, "planetName": "Stub Planet", "gameTick": 12345678,
-    "power": { "available": true, "networks": 1, "supply": 4200000000, "demand": 5100000000, "served": 3900000000, "satisfactionRatio": 0.9286, "deficit": 1200000000, "accumulated": 88000000, "charging": 0, "discharging": 120000000, "generatorCount": 214, "consumerCount": 611, "nodeCount": 58 },
+    "power": { "available": true, "networks": 1, "supply": 4200000000, "demand": 5100000000, "served": 3900000000, "satisfactionRatio": 0.7647, "loadRatio": 0.9286, "deficit": 1200000000, "accumulated": 88000000, "charging": 0, "discharging": 120000000, "generatorCount": 214, "consumerCount": 611, "nodeCount": 58 },
     "stub": true
   },
 
@@ -61,7 +61,8 @@
   },
 
   "find_items": {
-    "schemaVersion": 1, "scannedFrom": 1100, "scanned": 12, "totalMatched": 2, "returned": 2, "truncated": false,
+    "schemaVersion": 1, "scannedFrom": 0, "requestedFromId": 1100, "scanned": 612, "totalMatched": 2, "returned": 2,
+    "truncated": false, "nextFromId": -1,
     "items": [
       { "id": 1104, "name": "Iron Ingot", "sid": "iron-ingot", "stackSize": 100, "type": "Material", "isFluid": false, "isEntity": false, "canBuild": false, "gridIndex": 1104 },
       { "id": 1105, "name": "Copper Ingot", "sid": "copper-ingot", "stackSize": 100, "type": "Material", "isFluid": false, "isEntity": false, "canBuild": false, "gridIndex": 1105 }
@@ -75,8 +76,8 @@
     "returned": 3,
     "lines": [
       "[Message:   BepInEx] BepInEx 5.4.23.5 - DSPGAME",
-      "[Info   :   BepInEx] Loading [DSP Runtime Bridge 1.0.0]",
-      "[Info   :DspBridge] 已监听 http://127.0.0.1:17890/ （只读快照 + /command）"
+      "[Info   :   BepInEx] Loading [DSP Runtime Bridge 1.1.0]",
+      "[Info   :DspBridge] 已监听 http://127.0.0.1:17890/ （快照 + /command；dispatcher 工具已注册）"
     ],
     "stub": true
   },
@@ -90,7 +91,187 @@
     "stub": true
   },
 
-  "set_pause": { "schemaVersion": 1, "requested": true, "isPaused": true, "stub": true },
+  "set_pause": {
+    "error": "writes_disabled", "op": "set_pause", "stub": true,
+    "hint": "STUB: game-side gate would say writes_disabled; set [Bridge] AllowWrites = true in BepInEx\\config\\org.yourname.dspbridge.cfg (hot-reloaded within ~2 s)."
+  },
+  "dev_take_item": {
+    "schemaVersion": 1, "factoryIndex": 0, "entityId": 42, "storageId": 7, "itemId": 1104,
+    "requested": 3, "taken": 3, "points": 90, "perItem": 30, "playerAdded": 2, "playerPoints": 60,
+    "remaining": 1, "remainingInc": 30, "returned": 1, "lost": 0, "lostInc": 0,
+    "gridCount": 1, "gridPoints": 30, "gridPerItem": 30.0, "stub": true
+  },
+  "game_step_ticks": {
+    "schemaVersion": 1, "ok": true, "tool": "game_step_ticks", "elapsedMs": 120,
+    "data": { "requestedCount": 5, "startTick": 12345678, "endTick": 12345683, "advancedTicks": 5, "pausedAfter": true, "elapsedMs": 118, "completed": true, "display": "暂停态精准推进 5/5 逻辑帧，已自动恢复暂停" },
+    "meta": { "tool": "game_step_ticks", "truncated": false }, "stub": true
+  },
+  "step_ticks": {
+    "schemaVersion": 1, "ok": true, "tool": "step_ticks", "elapsedMs": 120,
+    "data": { "requestedCount": 5, "startTick": 12345678, "endTick": 12345683, "advancedTicks": 5, "pausedAfter": true, "elapsedMs": 118, "completed": true, "display": "暂停态精准推进 5/5 逻辑帧，已自动恢复暂停" },
+    "meta": { "tool": "step_ticks", "truncated": false }, "stub": true
+  },
+
+  "get_perf": {
+    "schemaVersion": 1, "fps": 59.94, "ups": 60.01, "tickPerSec": 60, "frameCount": 987654, "sampleWindowFrames": 60,
+    "sampleAgeMs": 120, "maxUpdateGapMs": 3.5, "gameTick": 12345678, "paused": false, "gameLoaded": true,
+    "gcHeapBytes": 123456789, "gcCollectionsGen0": 12, "gcCollectionsGen1": 2, "gcCollectionsGen2": 0,
+    "unityVersion": "2022.3.62f3c1", "gcCollections": { "gen0": 12, "gen1": 2, "gen2": 0 }, "stub": true
+  },
+  "get_exceptions": {
+    "schemaVersion": 1, "installed": true, "trackedDistinct": 1, "totalSeen": 3, "droppedDistinct": 0,
+    "matched": 1, "returned": 1, "truncated": false,
+    "entries": [
+      { "kind": "exception", "message": "NullReferenceException: stub test", "stack": "StubMod.Patch:Prefix()", "count": 3, "firstAtUtc": "2026-10-07T12:00:00.0000000Z", "lastAtUtc": "2026-10-07T12:00:05.0000000Z" }
+    ],
+    "stub": true
+  },
+  "list_plugins": {
+    "schemaVersion": 1, "available": true, "total": 2, "matched": 2, "returned": 2, "truncated": false,
+    "plugins": [
+      { "guid": "org.yourname.dspbridge", "name": "DSP Runtime Bridge", "version": "1.1.0", "typeName": "DspBridge.BridgePlugin", "location": "BepInEx\\plugins\\DspBridge\\DspBridge.dll", "loaded": true },
+      { "guid": "from_dsp_bwiki.icarusii", "name": "IcarusII", "version": "1.0.0", "typeName": "IcarusII.Plugin", "location": "BepInEx\\plugins\\from_dsp_bwiki-IcarusII\\IcarusII\\IcarusII.dll", "loaded": true }
+    ],
+    "stub": true
+  },
+  "inspect_patches": {
+    "schemaVersion": 1, "patchedMethodCount": 1, "matched": 1, "returned": 1, "truncated": false,
+    "patchOwners": { "org.yourname.dspbridge": 1 },
+    "methods": [
+      { "method": "Void AssemblerComponent.UpdateNeeds()", "declaringType": "AssemblerComponent", "methodName": "UpdateNeeds", "patchCount": 1,
+        "patches": [
+          { "kind": "prefix", "owner": "org.yourname.dspbridge", "priority": 400, "index": 0, "patchMethod": "Boolean DspBridge.Patches.Probe:Prefix(AssemblerComponent __instance)", "before": "", "after": "" }
+        ]
+      }
+    ],
+    "stub": true
+  },
+  "inspect_belt_raw": {
+    "schemaVersion": 1, "ok": true, "tool": "inspect_belt_raw", "elapsedMs": 4,
+    "data": {
+      "planetId": 132, "available": true, "beltId": 77, "bufferLength": 120, "bufferArrayLength": 120, "cargoCapacity": 12,
+      "pathLength": 120, "itemsPerSec": 6.0, "segPathId": 77, "segIndex": 0, "segLength": 12, "outputId": 0,
+      "backInputId": 0, "leftInputId": 0, "rightInputId": 0, "cargoCount": 2, "ghostCount": 1, "ghostOnly": false,
+      "returned": 2, "truncated": false, "ghost": true,
+      "cells": [
+        { "slot": 0, "bufferIndex": 0, "markerIndex": 4, "cargoId": 5, "itemId": 1104, "itemName": "Iron Ingot", "iconTag": "iron-ingot", "stack": 2, "inc": 60, "perItem": 30.0, "ghost": false },
+        { "slot": 1, "bufferIndex": 10, "markerIndex": 14, "cargoId": 34, "itemId": 0, "itemName": "", "iconTag": "", "stack": 1, "inc": 0, "perItem": 0.0, "ghost": true }
+      ],
+      "display": "带 pathId=77 共 120 字节；列出 2 格；⚠ 发现 item==0 幽灵货 1 格，首格 slot 1 (cargoId=34)"
+    },
+    "meta": { "tool": "inspect_belt_raw", "truncated": false }, "stub": true
+  },
+  "game_get_entity": {
+    "schemaVersion": 1, "ok": true, "tool": "game_get_entity", "elapsedMs": 3,
+    "data": {
+      "planetId": 132, "entityId": 42, "available": true, "protoId": 2306, "protoName": "Storage Tank", "iconTag": "storage-tank",
+      "category": "storage", "yaw": 0.0, "stale": false,
+      "storage": {
+        "slots": 3, "size": 3, "bans": 0, "lastEmptyItem": -1, "lastFullItem": 2, "totalCount": 30,
+        "items": [ { "itemId": 1104, "name": "Iron Ingot", "iconTag": "iron-ingot", "count": 30, "inc": 900, "perItem": 30.0 } ],
+        "gridCells": [
+          { "slot": 0, "itemId": 1104, "name": "Iron Ingot", "iconTag": "iron-ingot", "count": 30, "inc": 900, "perItem": 30.0, "filter": 0, "filterName": "", "stackSize": 100 },
+          { "slot": 1, "itemId": 0, "name": "", "iconTag": "", "count": 0, "inc": 0, "perItem": 0.0, "filter": 1105, "filterName": "Copper Ingot", "stackSize": 100 }
+        ],
+        "gridCellsTruncated": false
+      },
+      "station": {
+        "isStellar": true, "storage": [
+          { "itemId": 1104, "name": "Iron Ingot", "iconTag": "iron-ingot", "count": 100, "inc": 3000, "perItem": 30.0, "max": 1000, "keepMode": 0, "keepIncRatio": 0.0, "localOrder": 0, "remoteOrder": 0, "localLogic": "None", "remoteLogic": "None" }
+        ]
+      },
+      "display": "建筑 #42 Storage Tank (stub)"
+    },
+    "meta": { "tool": "game_get_entity", "truncated": false }, "stub": true
+  },
+  "game_get_overview": {
+    "schemaVersion": 1, "ok": true, "tool": "game_get_overview", "elapsedMs": 1,
+    "data": { "available": true, "gameVersion": "0.10.35.29151", "saveName": "StubSave", "gameTick": 12345678, "paused": false, "localPlanet": { "id": 132, "name": "Stub Planet" }, "display": "总览 (stub)" },
+    "meta": { "tool": "game_get_overview", "truncated": false }, "stub": true
+  },
+  "game_get_player": { "schemaVersion": 1, "ok": true, "tool": "game_get_player", "elapsedMs": 1, "data": { "display": "玩家 (stub)" }, "meta": { "tool": "game_get_player", "truncated": false }, "stub": true },
+  "game_get_planet": { "schemaVersion": 1, "ok": true, "tool": "game_get_planet", "elapsedMs": 1, "data": { "display": "行星 (stub)" }, "meta": { "tool": "game_get_planet", "truncated": false }, "stub": true },
+  "game_get_planets": { "schemaVersion": 1, "ok": true, "tool": "game_get_planets", "elapsedMs": 1, "data": { "display": "星球列表 (stub)" }, "meta": { "tool": "game_get_planets", "truncated": false }, "stub": true },
+  "game_get_power": { "schemaVersion": 1, "ok": true, "tool": "game_get_power", "elapsedMs": 1, "data": { "display": "电力 (stub)", "satisfactionRatio": 0.7647, "loadRatio": 0.9286 }, "meta": { "tool": "game_get_power", "truncated": false }, "stub": true },
+  "game_get_production": { "schemaVersion": 1, "ok": true, "tool": "game_get_production", "elapsedMs": 1, "data": { "display": "产线 (stub)" }, "meta": { "tool": "game_get_production", "truncated": false }, "stub": true },
+  "game_get_research": { "schemaVersion": 1, "ok": true, "tool": "game_get_research", "elapsedMs": 1, "data": { "display": "研究 (stub)" }, "meta": { "tool": "game_get_research", "truncated": false }, "stub": true },
+  "game_get_logistics": { "schemaVersion": 1, "ok": true, "tool": "game_get_logistics", "elapsedMs": 1, "data": { "display": "物流 (stub)" }, "meta": { "tool": "game_get_logistics", "truncated": false }, "stub": true },
+  "game_get_entities": {
+    "schemaVersion": 1, "ok": true, "tool": "game_get_entities", "elapsedMs": 2,
+    "data": {
+      "planetId": 132, "available": true, "total": 1, "offset": 0, "limit": 25, "hasMore": false,
+      "rows": [ { "id": 42, "protoId": 2306, "protoName": "Storage Tank", "iconTag": "storage-tank", "iconRenderable": true, "iconIndex": 512, "iconMappingIndex": 77, "category": "storage", "yaw": 0.0 } ],
+      "display": "匹配 1 个建筑，本页 1 个"
+    },
+    "meta": { "tool": "game_get_entities", "truncated": false }, "stub": true
+  },
+  "game_trace_line": { "schemaVersion": 1, "ok": true, "tool": "game_trace_line", "elapsedMs": 1, "data": { "display": "链路 (stub)" }, "meta": { "tool": "game_trace_line", "truncated": false }, "stub": true },
+  "game_export_prototypes": {
+    "schemaVersion": 1, "ok": true, "tool": "game_export_prototypes", "elapsedMs": 2,
+    "data": {
+      "schemaVersion": 1, "gameVersion": "0.10.35.29151", "locale": "zh-CN", "set": "items", "offset": 0, "limit": 200, "total": 1, "nameContains": "Iron", "done": true,
+      "rows": [ { "id": 1104, "sid": "iron-ingot", "name": "Iron Ingot", "type": 1, "stackSize": 100, "iconTag": "iron-ingot", "iconRenderable": true, "iconIndex": 512, "iconMappingIndex": 77, "gridIndex": 1104 } ]
+    },
+    "meta": { "tool": "game_export_prototypes", "truncated": false }, "stub": true
+  },
+  "watch_entity": {
+    "schemaVersion": 1, "ok": true, "tool": "watch_entity", "elapsedMs": 16,
+    "data": {
+      "planetId": 132, "entityId": 42, "protoId": 2306, "protoName": "Storage Tank", "category": "storage",
+      "ticksRequested": 2, "interval": 1, "samplesTaken": 2, "completed": true, "startTick": 12345678, "endTick": 12345679,
+      "samples": [
+        { "index": 0, "tick": 12345678, "storageCount": 30, "storageInc": 900, "stationCount": 0, "stationInc": 0, "assemblerServed": 0, "assemblerProduced": 0, "assemblerTime": 0, "powerKw": 0, "delta": { "storageCount": 0, "storageInc": 0, "stationCount": 0, "stationInc": 0, "assemblerServed": 0, "assemblerProduced": 0, "assemblerTime": 0, "powerKw": 0 } },
+        { "index": 1, "tick": 12345679, "storageCount": 32, "storageInc": 960, "stationCount": 0, "stationInc": 0, "assemblerServed": 0, "assemblerProduced": 0, "assemblerTime": 0, "powerKw": 0, "delta": { "storageCount": 2, "storageInc": 60, "stationCount": 0, "stationInc": 0, "assemblerServed": 0, "assemblerProduced": 0, "assemblerTime": 0, "powerKw": 0 } }
+      ],
+      "display": "采样 2/2 帧（tick 12345678→12345679）"
+    },
+    "meta": { "tool": "watch_entity", "truncated": false }, "stub": true
+  },
+  "list_saves": {
+    "schemaVersion": 1, "ok": true, "tool": "list_saves", "elapsedMs": 8,
+    "data": {
+      "saveFolder": "C:\\Users\\Stub\\Documents\\Dyson Sphere Program\\Save\\",
+      "latestSave": "_autosave_0",
+      "total": 3, "matched": 3, "returned": 3, "truncated": false,
+      "saves": [
+        { "saveName": "_autosave_0", "kind": "autosave", "saveTimeUtc": "2026-12-26T01:00:00.0000000Z", "saveTimeLocal": "2026-12-26 09:00:00", "gameTick": 12345678, "fileSize": 1024000, "gameVersion": "0.10.35.29642", "clusterString": "12345678-64-A10", "isSandboxMode": false, "isPeaceMode": true, "corrupt": false, "isLatest": true, "hasModDsv": true, "hasDspCore": true },
+        { "saveName": "qs_quality_test", "kind": "user", "saveTimeUtc": "2026-12-25T12:00:00.0000000Z", "saveTimeLocal": "2026-12-25 20:00:00", "gameTick": 12340000, "fileSize": 980000, "gameVersion": "0.10.35.29642", "clusterString": "12345678-64-A10", "isSandboxMode": false, "isPeaceMode": true, "corrupt": false, "isLatest": false, "hasModDsv": true, "hasDspCore": true },
+        { "saveName": "_lastexit_", "kind": "last_exit", "saveTimeUtc": "2026-12-25T10:00:00.0000000Z", "saveTimeLocal": "2026-12-25 18:00:00", "gameTick": 12330000, "fileSize": 970000, "gameVersion": "0.10.35.29642", "clusterString": "12345678-64-A10", "isSandboxMode": false, "isPeaceMode": true, "corrupt": false, "isLatest": false, "hasModDsv": true, "hasDspCore": true }
+      ],
+      "display": "共扫描 3 个存档，返回 3 个；最新有效档：_autosave_0"
+    },
+    "meta": { "tool": "list_saves", "truncated": false }, "stub": true
+  },
+  "load_save": {
+    "schemaVersion": 1, "ok": true, "tool": "load_save", "elapsedMs": 4200,
+    "data": {
+      "saveName": "qs_quality_test", "resolvedFrom": "explicit", "discardCurrent": true, "waitReady": true,
+      "elapsedMs": 4195, "gameLoaded": true, "gameTick": 12340000, "localPlanetId": 132,
+      "localPlanetName": "Stub Planet", "isSandboxMode": false,
+      "display": "已读档 qs_quality_test (explicit), gameLoaded=true, elapsed=4195ms"
+    },
+    "meta": { "tool": "load_save", "truncated": false }, "stub": true
+  },
+  "save_game": {
+    "schemaVersion": 1, "ok": true, "tool": "save_game", "elapsedMs": 320,
+    "data": {
+      "saved": true, "saveName": "qs_quality_test",
+      "fullPath": "C:\\Users\\Stub\\Documents\\Dyson Sphere Program\\Save\\qs_quality_test.dsv",
+      "fileSize": 980123, "gameTick": 12340050, "elapsedMs": 318,
+      "display": "已保存测试存档 qs_quality_test (980123 bytes, tick=12340050, 318ms)"
+    },
+    "meta": { "tool": "save_game", "truncated": false }, "stub": true
+  },
+  "set_window_mode": {
+    "schemaVersion": 1, "ok": true, "tool": "set_window_mode", "elapsedMs": 55,
+    "data": {
+      "mode": "background", "fullScreenMode": "Windowed", "width": 1280, "height": 720,
+      "runInBackground": true, "isFocused": false, "resolutionChanged": true, "windowMoved": true,
+      "windowRect": { "left": 0, "top": 0, "width": 1280, "height": 720 },
+      "display": "窗口模式已切换为 background (1280x720, Windowed)"
+    },
+    "meta": { "tool": "set_window_mode", "truncated": false }, "stub": true
+  },
 
   "_default": { "error": "unknown_or_disabled_op", "stub": true }
 }

@@ -19,7 +19,8 @@ public sealed record DspRuntimeInfo(
     int SchemaVersion,
     string GameRoot,
     bool AllowWrites,
-    DateTimeOffset? StartedAt);
+    DateTimeOffset? StartedAt,
+    string BridgeVersion = null);
 
 /// <summary>
 /// HTTP client for the in-game bridge.
@@ -33,7 +34,7 @@ public sealed record DspRuntimeInfo(
 public sealed class DspClient
 {
     private readonly ILogger<DspClient> _log;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(35) };
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(75) };
     private readonly object _gate = new();
 
     private DspRuntimeInfo _info;
@@ -99,49 +100,100 @@ public sealed class DspClient
         return why ?? "bridge not found";
     }
 
+    /// <summary>
+    /// Loads the discovery file. Candidate paths are de-duplicated (LOCALAPPDATA and
+    /// USERPROFILE usually point at the same file) and ALL candidates are inspected:
+    /// a dead/stale runtime.json for an old game process no longer shadows a live file
+    /// further down the list (D-B5). A candidate whose PID is alive wins.
+    /// </summary>
     private bool TryLoadRuntimeInfo(out DspRuntimeInfo info, out string reason)
     {
         info = null;
         reason = null;
 
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var valid = new List<DspRuntimeInfo>();
+        string lastReason = null;
+
         foreach (var path in CandidateRuntimePaths())
         {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+
+            string full;
+            try { full = Path.GetFullPath(path); }
+            catch (Exception) { full = path; }
+            if (!seen.Add(full)) continue;
+
             try
             {
-                if (!File.Exists(path)) continue;
+                if (!File.Exists(full)) continue;
 
                 // UTF-8 explicitly, for the same reason as StubMode.Read: the bridge writes
                 // runtime.json with a UTF-8 (no BOM) encoder and can contain non-ASCII paths
                 // such as gameRoot.
-                using var doc = JsonDocument.Parse(File.ReadAllText(path, System.Text.Encoding.UTF8));
+                using var doc = JsonDocument.Parse(File.ReadAllText(full, System.Text.Encoding.UTF8));
                 var root = doc.RootElement;
 
-                if (!root.TryGetProperty("port", out var portEl) || !root.TryGetProperty("token", out var tokenEl))
+                if (root.ValueKind != JsonValueKind.Object
+                    || !root.TryGetProperty("port", out var portEl) || portEl.ValueKind != JsonValueKind.Number
+                    || !root.TryGetProperty("token", out var tokenEl) || tokenEl.ValueKind != JsonValueKind.String)
                 {
-                    reason = $"{path} exists but has no port/token (schema drift?)";
+                    lastReason = $"{full} exists but has no port/token (schema drift?)";
                     continue;
                 }
 
-                var pid = root.TryGetProperty("pid", out var pidEl) ? pidEl.GetInt32() : 0;
-                var schema = root.TryGetProperty("schemaVersion", out var svEl) ? svEl.GetInt32() : 0;
-                var gameRoot = root.TryGetProperty("gameRoot", out var grEl) ? grEl.GetString() : null;
+                var pid = root.TryGetProperty("pid", out var pidEl) && pidEl.ValueKind == JsonValueKind.Number ? pidEl.GetInt32() : 0;
+                var schema = root.TryGetProperty("schemaVersion", out var svEl) && svEl.ValueKind == JsonValueKind.Number ? svEl.GetInt32() : 0;
+                var gameRoot = root.TryGetProperty("gameRoot", out var grEl) && grEl.ValueKind == JsonValueKind.String ? grEl.GetString() : null;
                 var allowWrites = root.TryGetProperty("allowWrites", out var awEl) && awEl.ValueKind == JsonValueKind.True;
+                var bridgeVersion = root.TryGetProperty("bridgeVersion", out var bvEl) && bvEl.ValueKind == JsonValueKind.String ? bvEl.GetString() : null;
                 DateTimeOffset? startedAt = null;
                 if (root.TryGetProperty("startedAt", out var saEl) && saEl.ValueKind == JsonValueKind.String
                     && DateTimeOffset.TryParse(saEl.GetString(), out var parsed))
                     startedAt = parsed;
 
-                info = new DspRuntimeInfo(portEl.GetInt32(), tokenEl.GetString(), pid, schema, gameRoot, allowWrites, startedAt);
-                _lastError = null;
-                return true;
+                valid.Add(new DspRuntimeInfo(portEl.GetInt32(), tokenEl.GetString(), pid, schema, gameRoot, allowWrites, startedAt, bridgeVersion));
             }
             catch (Exception ex)
             {
-                reason = $"could not read {path}: {ex.Message}";
+                lastReason = $"could not read {full}: {ex.Message}";
             }
         }
 
-        return false;
+        if (valid.Count == 0)
+        {
+            reason = lastReason;
+            return false;
+        }
+
+        // Prefer a candidate whose game process is actually alive; fall back to the first
+        // valid candidate (Resolve() then produces the actionable "process exited" error).
+        foreach (var candidate in valid)
+        {
+            if (candidate.Pid > 0 && IsProcessAlive(candidate.Pid))
+            {
+                info = candidate;
+                _lastError = null;
+                return true;
+            }
+        }
+
+        info = valid[0];
+        _lastError = null;
+        return true;
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -160,24 +212,10 @@ public sealed class DspClient
                 (reason is null ? "" : $"\n最后原因：{reason}"));
         }
 
-        if (info.Pid > 0)
+        if (info.Pid > 0 && !IsProcessAlive(info.Pid))
         {
-            try
-            {
-                using var p = Process.GetProcessById(info.Pid);
-                if (p.HasExited)
-                    throw new DspUnavailableException(
-                        $"runtime.json 指向的进程 {info.Pid} 已退出，游戏可能刚刚关闭。请重新启动游戏。");
-            }
-            catch (ArgumentException)
-            {
-                throw new DspUnavailableException(
-                    $"runtime.json 指向的进程 {info.Pid} 不存在，游戏可能已退出（或 runtime.json 是旧文件）。请重新启动游戏。");
-            }
-            catch (InvalidOperationException)
-            {
-                // Process exists but we cannot query it -- treat as alive and let HTTP decide.
-            }
+            throw new DspUnavailableException(
+                $"runtime.json 指向的进程 {info.Pid} 已退出，游戏可能刚刚关闭（或这是旧的 runtime.json）。请重新启动游戏。");
         }
 
         lock (_gate) { _info = info; }
@@ -185,81 +223,71 @@ public sealed class DspClient
     }
 
     /// <summary>GET /health -- cheapest liveness probe; no Unity access in the game process.</summary>
-    public async Task<string> HealthAsync(CancellationToken ct)
+    public Task<string> HealthAsync(CancellationToken ct)
     {
         var stub = StubMode.Read("get_health");
-        if (stub is not null) return stub;
-
-        var info = Resolve();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{info.Port}/health");
-        req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + info.Token);
-
-        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        EnsureJson(body, resp.StatusCode);
-        return body;
+        if (stub is not null) return Task.FromResult(EnsureJson(stub, HttpStatusCode.OK));
+        return SendAuthorizedAsync(HttpMethod.Get, "/health", null, ct);
     }
 
     /// <summary>GET /state -- the main-thread snapshot; never blocks the game.</summary>
-    public async Task<string> StateAsync(CancellationToken ct)
+    public Task<string> StateAsync(CancellationToken ct)
     {
         var stub = StubMode.Read("get_state");
-        if (stub is not null) return stub;
-
-        var info = Resolve();
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{info.Port}/state");
-        req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + info.Token);
-
-        using var resp = await SendAsync(req, ct).ConfigureAwait(false);
-        var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        EnsureJson(body, resp.StatusCode);
-        return body;
+        if (stub is not null) return Task.FromResult(EnsureJson(stub, HttpStatusCode.OK));
+        return SendAuthorizedAsync(HttpMethod.Get, "/state", null, ct);
     }
 
     /// <summary>POST /command -- dispatch an op. Business errors come back as JSON, not exceptions.</summary>
-    public async Task<string> CommandAsync(string op, object args, CancellationToken ct)
+    public Task<string> CommandAsync(string op, object args, CancellationToken ct)
     {
         var stub = StubMode.Read(op);
         // The stub is validated exactly like a real response would be, otherwise the
         // malformed-payload path could only be tested by hijacking a real port.
-        if (stub is not null) { EnsureJson(stub, HttpStatusCode.OK); return stub; }
+        if (stub is not null) return Task.FromResult(EnsureJson(stub, HttpStatusCode.OK));
 
         var payload = new Dictionary<string, object>(StringComparer.Ordinal) { ["op"] = op };
         if (args is not null) payload["args"] = args;
+        return SendAuthorizedAsync(HttpMethod.Post, "/command", payload, ct);
+    }
 
+    /// <summary>
+    /// Shared authorized request path (D-B5): one 401 retry after re-reading runtime.json
+    /// (the token rotates on every game start), using-disposal of every request, and a
+    /// readable error for non-2xx JSON responses.
+    /// </summary>
+    private async Task<string> SendAuthorizedAsync(HttpMethod method, string path, object payload, CancellationToken ct)
+    {
         var info = Resolve();
+        using var resp = await SendOnceAsync(info, method, path, payload, ct).ConfigureAwait(false);
 
-        using var resp = await SendCommandAsync(info, payload, ct).ConfigureAwait(false);
-
-        // The bridge rotates its token on every game start. A 401 therefore usually means
-        // "the game restarted"; re-read runtime.json once before reporting failure.
         if (resp.StatusCode == HttpStatusCode.Unauthorized)
         {
-            resp.Dispose();
             _log.LogInformation("得到 401，重新读取 runtime.json 后重试一次（游戏可能已重启，token 已轮换）。");
             var refreshed = Resolve();
-            using var retry = await SendCommandAsync(refreshed, payload, ct).ConfigureAwait(false);
+            using var retry = await SendOnceAsync(refreshed, method, path, payload, ct).ConfigureAwait(false);
             var retryBody = await retry.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (retry.StatusCode == HttpStatusCode.Unauthorized)
                 throw new DspUnavailableException(
                     "鉴权失败（401）：runtime.json 里的 token 与游戏内插件不一致。" +
                     "游戏可能正在切换存档，或 runtime.json 是另一个实例写的。请重试，或重启游戏。");
             EnsureJson(retryBody, retry.StatusCode);
+            if (!retry.IsSuccessStatusCode) throw HttpFailure(retry.StatusCode, retryBody);
             return retryBody;
         }
 
         var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         EnsureJson(body, resp.StatusCode);
+        if (!resp.IsSuccessStatusCode) throw HttpFailure(resp.StatusCode, body);
         return body;
     }
 
-    private async Task<HttpResponseMessage> SendCommandAsync(DspRuntimeInfo info, object payload, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendOnceAsync(DspRuntimeInfo info, HttpMethod method, string path, object payload, CancellationToken ct)
     {
-        var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{info.Port}/command")
-        {
-            Content = JsonContent.Create(payload)
-        };
+        var uri = $"http://127.0.0.1:{info.Port}{path}";
+        using var req = new HttpRequestMessage(method, uri);
         req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + info.Token);
+        if (payload is not null) req.Content = JsonContent.Create(payload);
         return await SendAsync(req, ct).ConfigureAwait(false);
     }
 
@@ -281,12 +309,19 @@ public sealed class DspClient
         {
             _lastError = ex.Message;
             throw new DspUnavailableException(
-                "请求超时（35 秒）。游戏可能严重卡顿、正在读档，或窗口失焦被 Unity 暂停。" +
-                "请切回游戏窗口后重试。", ex);
+                "请求超时（75 秒）。游戏可能严重卡顿、正在读档，或窗口失焦被 Unity 暂停。" +
+                "请确认游戏侧 [Bridge] KeepRunningInBackground = true 或切回游戏窗口后重试。", ex);
         }
     }
 
-    private static void EnsureJson(string body, HttpStatusCode status)
+    private static DspUnavailableException HttpFailure(HttpStatusCode status, string body)
+    {
+        var snippet = (body ?? string.Empty).Trim();
+        if (snippet.Length > 300) snippet = snippet[..300] + "...";
+        return new DspUnavailableException($"桥接返回 HTTP {(int)status}：{snippet}");
+    }
+
+    private static string EnsureJson(string body, HttpStatusCode status)
     {
         if (string.IsNullOrWhiteSpace(body))
             throw new DspUnavailableException($"桥接返回了空响应（HTTP {(int)status}）。游戏可能正在退出。");
@@ -311,6 +346,8 @@ public sealed class DspClient
                 "游戏可能正在写入过程中被查询，或端口被其它程序占用。重试一次；" +
                 "若持续失败，用 dsp_tail_log 查看 BepInEx 日志。", ex);
         }
+
+        return body;
     }
 
     /// <summary>Raised for conditions the user can act on; rendered as a tool error, not a crash.</summary>
@@ -328,20 +365,6 @@ public sealed class DspClient
 /// from that file instead of talking to the game. This exists so the whole MCP layer can be
 /// verified end to end (handshake, tools/list, tools/call, error text) without a running
 /// game -- the acceptance checklist needs an offline path anyway.
-///
-/// Expected file shape:
-/// <code>
-/// {
-///   "get_health": { ... JSON payload ... },
-///   "get_state":  { "localPlanet": { "name": "Stub\u0007Planet" } },
-///   "_raw":       { "some_op": "{\"not\":\"re-serialized\"}" },
-///   "_default":   { "error": "not_implemented" }
-/// }
-/// </code>
-///
-/// Values are parsed and re-serialized, so escapes in the file behave exactly like escapes
-/// coming off the wire (this is what lets the sanitizer test use real control characters).
-/// <c>_raw</c> passes a value through byte-for-byte, for exercising malformed payloads.
 /// </summary>
 internal static class StubMode
 {

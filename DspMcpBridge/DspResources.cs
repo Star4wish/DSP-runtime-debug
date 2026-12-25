@@ -54,6 +54,20 @@ public sealed class DspResources
     public async Task<string> PlanetsAsync(CancellationToken ct)
         => await Safe(() => _dsp.CommandAsync("list_planets", new { limit = 50 }, ct)).ConfigureAwait(false);
 
+    [McpServerResource(UriTemplate = "dsp://plugins", Name = "DSP Loaded Plugins",
+                       Title = "BepInEx 插件列表", MimeType = "application/json")]
+    [Description("当前游戏进程里 BepInEx 已加载的插件（GUID、名称、版本、DLL 路径）。"
+               + "用来确认 DspBridge 与同装 MOD（QualitySystem / MolecularHub 等）的版本与加载状态。")]
+    public async Task<string> PluginsAsync(CancellationToken ct)
+        => await Safe(() => _dsp.CommandAsync("list_plugins", new { limit = 200 }, ct)).ConfigureAwait(false);
+
+    [McpServerResource(UriTemplate = "dsp://exceptions", Name = "DSP Exception Aggregates",
+                       Title = "Unity 异常聚合", MimeType = "application/json")]
+    [Description("Unity 日志异常/错误/断言的去重聚合（Application.logMessageReceivedThreaded，按次数倒序，最近 20 条）。"
+               + "用于快速判断 MOD 是否在刷异常。")]
+    public async Task<string> ExceptionsAsync(CancellationToken ct)
+        => await Safe(() => _dsp.CommandAsync("get_exceptions", new { limit = 20 }, ct)).ConfigureAwait(false);
+
     private async Task<string> Safe(Func<Task<string>> call)
     {
         try

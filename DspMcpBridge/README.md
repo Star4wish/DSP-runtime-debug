@@ -2,9 +2,10 @@
 
 MCP server that turns the in-game `DspBridge` HTTP endpoint into MCP tools and resources,
 so an LLM client (Claude Code, Codex, ...) can read live Dyson Sphere Program state and issue
-a small, audited set of debug actions.
+a small, audited set of debug actions. Version **1.1.0** (33 tools, 6 resources).
 
-**Full documentation (Chinese): `..\运行时调试环境-使用手册.md`**
+**Docs: see [`..\开发文档\在线调试环境-使用说明.md`](../开发文档/在线调试环境-使用说明.md) (usage)
+and [`..\开发文档\在线调试环境-踩坑与排查.md`](../开发文档/在线调试环境-踩坑与排查.md) (troubleshooting).**
 
 ## Why it is a separate process
 
@@ -26,7 +27,7 @@ Point your client at the launcher, not at `dotnet run`:
   "mcpServers": {
     "dsp-bridge": {
       "type": "stdio",
-      "command": "C:\\XCM\\DSP MPD\\tools\\run-dsp-mcp.cmd",
+      "command": "C:\\XCM\\DSP MOD\\tools\\run-dsp-mcp.cmd",
       "args": [],
       "timeout": 30000
     }
@@ -37,21 +38,82 @@ Point your client at the launcher, not at `dotnet run`:
 `tools\run-dsp-mcp.cmd` sets the workspace-local SDK/package directories and runs the built
 dll, so startup needs no MSBuild, no restore and no writable user profile.
 
-## Tools
+## Tool map (HTTP op <-> MCP tool)
 
-| Tool | R/W | Notes |
-|---|---|---|
-| `dsp_health` | R | liveness; use this first |
-| `dsp_get_state` | R | main-thread snapshot (planet, power, research, proto sizes) |
-| `dsp_get_catalog` | R | proto table sizes |
-| `dsp_get_planet_power` | R | per-planet power; omit `planetId` for the local planet |
-| `dsp_list_planets` | R | instantiated factories/planets, paged |
-| `dsp_find_items` | R | item proto search, paged |
-| `dsp_tail_log` | R | `BepInEx\LogOutput.txt` tail, token redacted |
-| `dsp_get_audit` | R | recent command audit trail |
-| `dsp_set_pause` | W | L1, refused unless the game side sets `AllowWrites = true` |
+All bridge calls go through `DspClient.CommandAsync(op, args)` -> `POST /command`.
+Every MCP wrapper uses `DspReadTools.Ok`, which sets `IsError = true` when the bridge payload
+has a top-level `"error"` field (or dispatcher `"ok": false`), so business errors are never
+presented as success.
 
-Resources: `dsp://health`, `dsp://state`, `dsp://catalog`, `dsp://planets`.
+### Snapshot / housekeeping
+
+| MCP tool | HTTP op | Key args | Notes / key result fields |
+|---|---|---|---|
+| `dsp_health` | `GET /health` | - | `status,pid,schemaVersion,gameLoaded,snapshotTick,unityVersion,typedReader` |
+| `dsp_get_state` | `GET /state` | - | snapshot: `gameLoaded,gameTick,paused,tickPerSec,factoryCount,localPlanet,power,research,catalog` |
+| `dsp_get_catalog` | `get_catalog` | - | `items,recipes,techs,models` (cached LDB counts) |
+| `dsp_get_planet_power` | `get_planet_power` | `planetId?` (string like "1-3-2"/"132"), `planetIndex?` | `power{supply,demand,served,satisfactionRatio,loadRatio,deficit,...}`; snapshot-served |
+| `dsp_list_planets` | `list_planets` | `nameContains?, limit?` | `planets[factoryIndex,planetId,planetName,isLocal,loaded,entityCount,veinCount,power]` |
+| `dsp_find_items` | `find_items` | `fromId=0, limit=25, nameContains?` | `items[id,name,sid,stackSize,type,isFluid,isEntity,canBuild,gridIndex]`, `nextFromId`; scans from 0 by ID |
+| `dsp_tail_log` | `get_log_tail` | `lines?` | `path,returned,lines[]` (tail-seek; token redacted) |
+| `dsp_get_audit` | `get_audit` | `limit?` | `entries[atUtc,op,verdict,ms,args]` |
+| `dsp_get_perf` | `get_perf` | - | `fps,ups,tickPerSec,frameCount,maxUpdateGapMs,gcHeapBytes,gcCollectionsGen0/1/2` |
+| `dsp_get_exceptions` | `get_exceptions` | `kind?` (exception/error/assert), `contains?, limit?` | `installed,trackedDistinct,totalSeen,droppedDistinct,entries[kind,message,stack,count,firstAtUtc,lastAtUtc]` |
+| `dsp_list_plugins` | `list_plugins` | `contains?, limit?` | `plugins[guid,name,version,typeName,location,loaded]` |
+| `dsp_inspect_patches` | `inspect_patches` | `typeName?,methodName?,ownerContains?,contains?,limit?` | `patchedMethodCount,methods[method,declaringType,patches[kind,owner,priority,index,patchMethod]]`, `patchOwners` |
+
+### Ported IcarusII read-only tools (L0)
+
+| MCP tool | HTTP op | Key args | Notes / key result fields |
+|---|---|---|---|
+| `dsp_game_get_overview` | `game_get_overview` | - | game/save/tick/player/power/factory summary |
+| `dsp_game_get_player` | `game_get_player` | `offset?, limit?` | mecha energy/shield/location + paged inventory |
+| `dsp_game_get_planet` | `game_get_planet` | `planetId?(int,0=local), veins?, veinOffset?, veinLimit?` | planet environment, power summary, veins, factory stats |
+| `dsp_game_get_planets` | `game_get_planets` | `includeVeins?` | galaxy planet list |
+| `dsp_game_get_power` | `game_get_power` | `planetId?(int)` | per-planet power networks/detail |
+| `dsp_game_get_production` | `game_get_production` | `itemFilter?` | production summary grouped by recipe/item |
+| `dsp_game_get_research` | `game_get_research` | - | tech queue/progress |
+| `dsp_game_get_logistics` | `game_get_logistics` | `itemFilter?, offset?, limit?` | stations inventory (with `inc/perItem`), inserters, belts |
+| `dsp_game_get_entity` | `game_get_entity` | `planetId?(int), entityId?(0=current inspect), entityIds?[], fields?, expectProtoId?` | `available,protoId,protoName,category,power,assembler/storage/station...`; storage: `gridCells[slot,itemId,count,inc,perItem,filter,filterName]` + `bans,lastEmptyItem,lastFullItem`; station storage uses `inc`/`perItem` (not `inTransit`) |
+| `dsp_game_get_entities` | `game_get_entities` | `planetId?(int), offset?, limit?, protoId?, recipeId?, nameContains?` | `rows[id,protoId,protoName,iconTag,iconRenderable,iconIndex,iconMappingIndex,category,...]` |
+| `dsp_game_trace_line` | `game_trace_line` | `planetId?(int), entityId?, depth?, maxNodes?` | supply-chain trace from an entity |
+| `dsp_game_export_prototypes` | `game_export_prototypes` | `set` (items/recipes/techs/models/veins/signals), `offset?, limit?, nameContains?, itemId?, iconCheck?` | `rows[...]` plus icon check fields `iconRenderable/iconIndex(IconConfig.key)/iconMappingIndex` |
+
+### MOD-specific tools
+
+| MCP tool | HTTP op | Key args | Notes / key result fields |
+|---|---|---|---|
+| `dsp_inspect_belt_raw` | `inspect_belt_raw` | `planetId?(int), beltId?, entityId?(0=current inspect), maxCells?, ghostOnly?` | `beltId,bufferLength,cargoCount,ghostCount,cells[slot,bufferIndex,markerIndex,cargoId,itemId,itemName,stack,inc,perItem,ghost]`; `ghost=true` marks `item==0` ghost cargo |
+| `dsp_watch_entity` | `watch_entity` | `planetId?(int), entityId?, ticks?(1..600), interval?(1..60)` | multi-frame samples: `samples[index,tick,storageCount,storageInc,stationCount,stationInc,assemblerServed,assemblerProduced,assemblerTime,powerKw,delta{...}]`, `samplesTaken,completed,reason?` |
+| `dsp_get_perf` / `dsp_get_exceptions` / `dsp_list_plugins` / `dsp_inspect_patches` | same name without `dsp_` | see table above | see table above |
+
+### Write tools (L1, reversible; need game-side `[Bridge] AllowWrites = true`)
+
+| MCP tool | HTTP op | Key args | Notes / key result fields |
+|---|---|---|---|
+| `dsp_set_pause` | `set_pause` | `paused` | `requested,isPaused,error?` |
+| `dsp_dev_take_item` | `dev_take_item` | `planetId?(string), planetIndex?, entityId, itemId, count?` | `taken,points,perItem,playerAdded,playerPoints,remaining,remainingInc,returned,lost,lostInc,gridCount,gridPoints`; remainder is put back with proportional `inc`; validates `entity.id == entityId` |
+| `dsp_step_ticks` | `step_ticks` (legacy alias `game_step_ticks` still accepted by the bridge) | `count` (1..60) | paused-state only: `advancedTicks,startTick,endTick,pausedAfter,elapsedMs,completed`; auto re-pause (also on abort/timeout) |
+| `dsp_list_saves` | `list_saves` | `includeErrored?, nameContains?, limit?` | **L0 read-only** (menu & in-game): `latestSave,saves[saveName,kind,saveTimeUtc,saveTimeLocal,gameTick,fileSize,gameVersion,clusterString,isSandboxMode,isPeaceMode,corrupt,isLatest,hasModDsv,hasDspCore]` |
+| `dsp_load_save` | `load_save` | `saveName="$latest", waitReady=true, discardCurrent=false, sandboxOverride?` | menu & in-game cross-frame load; `$latest` picks newest valid by `saveTimeUtc`, `$continue` matches vanilla Continue; `discardCurrent=true` skips overwriting `_lastexit_` |
+| `dsp_save_game` | `save_game` | `saveName, overwrite=true` | **in-game only** (refuses main menu demo); rejects reserved names and enforces `[Bridge] AllowedSavePrefixes` whitelist |
+| `dsp_set_window_mode` | `set_window_mode` | `mode="background", width=0, height=0, activate=false` | menu & in-game no-activate window mode (`windowed` / `offscreen` / `background` / `show` / `fullscreen`) |
+
+`AllowWrites` is hot-reloaded by the game side within ~2 s (runtime.json is rewritten), so
+`DspWriteTools` re-reads `runtime.json` on every call. In `DSP_BRIDGE_STUB` mode the
+client-side `AllowWrites` pre-check is **skipped** so offline verification can exercise the
+write path and its error semantics (D-B5); the stub file's response is authoritative.
+
+### Resources
+
+| Resource | Source |
+|---|---|
+| `dsp://health` | `GET /health` |
+| `dsp://state` | `GET /state` |
+| `dsp://catalog` | `get_catalog` |
+| `dsp://planets` | `list_planets` (limit 50) |
+| `dsp://plugins` | `list_plugins` (limit 200) |
+| `dsp://exceptions` | `get_exceptions` (limit 20) |
 
 Not implemented, on purpose: anything L2+ (bulk build/demolish, global recipe rewrite),
 L3 (delete/overwrite save, quit game, arbitrary file writes) and L4 (eval / reflection
@@ -66,6 +128,16 @@ invoke / `Process.Start`). Exposing L4 would make every other guard meaningless.
 2. **The game is optional.** Every game-dependent call degrades into a readable tool error
    (`game_unavailable` + how to fix it), never a protocol exception. Most of the time the
    game will be closed, and the session must still behave.
+
+## DspClient behaviour (v1.1.0, D-B5)
+
+* Discovery candidates are de-duplicated by full path and **all** are inspected; a candidate
+  whose PID is alive wins over a stale file (a dead runtime.json no longer shadows a live one).
+* All HTTP calls go through `SendAuthorizedAsync`: `using` request/response disposal, one
+  retry after a 401 following a fresh `runtime.json` read, non-2xx JSON reported as a readable
+  `DspUnavailableException` (with body snippet), non-JSON/empty/truncated bodies rejected.
+* Error mapping: top-level `"error"` or `"ok": false` in a bridge payload -> MCP
+  `CallToolResult { IsError = true }` with the payload text preserved.
 
 ## SDK details worth remembering (verified against 2.2.0)
 
@@ -86,12 +158,15 @@ invoke / `Process.Start`). Exposing L4 would make every other guard meaningless.
 
 `DSP_BRIDGE_STUB=<json file>` makes every call answer from a canned payload instead of the
 game. It exists so the whole MCP layer can be verified without launching the game; see
-`tools\stub-runtime.json` and `tools\verify-mcp.ps1`.
+`tools\stub-runtime.json` and `tools\verify-mcp.ps1` (covers all 33 tools including the
+read/save/window tools and the write path).
 
 ## Tests
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\verify-mcp.ps1            # stub mode
 powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\verify-mcp.ps1 -Offline   # game absent
-powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\test-all.ps1              # everything
+powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\verify-mcp.ps1 -UseCmdLauncher
+powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\verify-mcp-malformed.ps1   # malformed upstream
+powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\test-all.ps1              # everything (-RequireLive with a save loaded)
 ```

@@ -36,7 +36,9 @@ $pluginName = [System.IO.Path]::GetFileNameWithoutExtension($Project)
 # (BepInEx would try to load it). Only net472 in-game plugins get deployed.
 $targetFramework = ''
 try {
-    [xml]$projectXml = Get-Content $Project -Raw
+    # -Encoding UTF8 is required: the csproj carries UTF-8 Chinese comments, and PowerShell
+    # 5.1 reads BOM-less files as ANSI by default, which corrupts them into invalid XML.
+    [xml]$projectXml = Get-Content $Project -Raw -Encoding UTF8
     $targetFramework = [string]$projectXml.Project.PropertyGroup.TargetFramework
 }
 catch { }

@@ -73,6 +73,9 @@ namespace DspBridge
                 p.SkipWs();
                 var v = p.ReadValue();
                 p.SkipWs();
+                // Reject trailing garbage ("{} x", "[]]"): a truncated/merged body must
+                // never be silently accepted as a valid request (D-B6).
+                if (!p.AtEnd) return null;
                 return v;
             }
             catch (Exception)
@@ -83,10 +86,16 @@ namespace DspBridge
 
         private sealed class Parser
         {
+            /// <summary>Hard nesting cap so a hostile/corrupt body cannot blow the stack.</summary>
+            private const int MaxDepth = 64;
+
             private readonly string _s;
             private int _i;
+            private int _depth;
 
             public Parser(string s) { _s = s; }
+
+            public bool AtEnd => _i >= _s.Length;
 
             public void SkipWs()
             {
@@ -101,14 +110,26 @@ namespace DspBridge
                 var c = _s[_i];
                 switch (c)
                 {
-                    case '{': return ReadObject();
-                    case '[': return ReadArray();
+                    case '{':
+                        EnterContainer();
+                        try { return ReadObject(); }
+                        finally { _depth--; }
+                    case '[':
+                        EnterContainer();
+                        try { return ReadArray(); }
+                        finally { _depth--; }
                     case '"': return JsonValue.OfString(ReadString());
                     case 't': Expect("true"); return JsonValue.OfBool(true);
                     case 'f': Expect("false"); return JsonValue.OfBool(false);
                     case 'n': Expect("null"); return JsonValue.Null;
                     default: return JsonValue.OfNumber(ReadNumber());
                 }
+            }
+
+            /// <summary>Depth counts nested containers only: 64 nested objects/arrays are allowed, 65 rejected.</summary>
+            private void EnterContainer()
+            {
+                if (++_depth > MaxDepth) throw new FormatException("nesting too deep");
             }
 
             private JsonValue ReadObject()

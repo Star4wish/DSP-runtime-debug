@@ -43,9 +43,9 @@ builder.Services
 var host = builder.Build();
 
 var log = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("DspMcpBridge");
-log.LogInformation("DspMcpBridge 1.0.0 启动：stdio 传输，日志全部走 stderr。");
+log.LogInformation("DspMcpBridge 1.1.0 启动：stdio 传输，日志全部走 stderr。");
 log.LogInformation("游戏发现文件：{Path}", DspClient.RuntimeFilePath);
-log.LogInformation("写操作由游戏侧 [Bridge] AllowWrites 决定（本进程不做二次开关）。");
+log.LogInformation("写操作由游戏侧 [Bridge] AllowWrites 决定（~2 秒热加载；DspClient 每次调用重读 runtime.json；Stub 模式下跳过客户端预检）。");
 
 if (StubMode.Enabled)
     log.LogWarning("STUB 模式已启用（DSP_BRIDGE_STUB={Path}）：不会连接真实游戏。", StubMode.Path);

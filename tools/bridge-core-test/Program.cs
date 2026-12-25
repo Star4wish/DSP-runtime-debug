@@ -28,10 +28,13 @@ internal static class Program
         JsonWriterEscapesControlCharacters();
         JsonParserRoundTrips();
         JsonParserIsHostileInputSafe();
+        JsonDepthAndEofAreEnforced();
+        ResultBoxCancelsQueuedWorkAtomically();
         RouterRejectsUnknownOp();
         RouterRejectsMissingOp();
         RouterBlocksWritesWhenDisabled();
         WriteGateReadsArgument();
+        RouterOpTableCoversNewTools();
         LogTailRedactsToken();
         LogTailHandlesMissingLog();
         ReflectDegradesOnRenamedMembers();
@@ -141,10 +144,134 @@ internal static class Program
         Check("missing op rejected", json.Contains("unknown_or_disabled_op"), json);
 
         var garbage = CommandRouter.Execute("this is not json at all");
-        Check("non-JSON body rejected", garbage.Contains("unknown_or_disabled_op"), garbage);
+        Check("non-JSON body rejected as bad_json (D-B6)", garbage.Contains("bad_json"), garbage);
 
         var partial = CommandRouter.Execute("{\"op\":");
-        Check("truncated body rejected", partial.Contains("unknown_or_disabled_op"), partial);
+        Check("truncated body rejected as bad_json (D-B6)", partial.Contains("bad_json"), partial);
+    }
+
+    private static void JsonDepthAndEofAreEnforced()
+    {
+        static string Nest(int n)
+        {
+            var sb = new StringBuilder();
+            for (var i = 0; i < n; i++) sb.Append("{\"a\":");
+            sb.Append('1');
+            for (var i = 0; i < n; i++) sb.Append('}');
+            return sb.ToString();
+        }
+
+        Check("64-level nesting parses", Json.Parse(Nest(64)) != null);
+        Check("65-level nesting rejected (depth guard 64)", Json.Parse(Nest(65)) == null);
+
+        Check("trailing garbage rejected", Json.Parse("{\"a\":1} trailing") == null);
+        Check("extra closing brace rejected", Json.Parse("{\"a\":1}}") == null);
+        Check("trailing junk after array rejected", Json.Parse("[1,2]x") == null);
+        Check("trailing whitespace accepted", Json.Parse("{\"a\":1}   ") != null);
+        Check("truncated object rejected", Json.Parse("{\"a\":") == null);
+        Check("empty input rejected", Json.Parse("") == null);
+    }
+
+    private static void ResultBoxCancelsQueuedWorkAtomically()
+    {
+        using (var box = new ResultBox())
+        {
+            var ran = 0;
+            Check("cancel succeeds while the work is still queued", box.TryCancel());
+            Check("TryRun after cancel does not execute the body",
+                !box.TryRun(() => { ran++; return "{}"; }));
+            Check("cancelled body never ran", ran == 0);
+            Check("second cancel is a no-op", !box.TryCancel());
+            Check("state is Cancelled", box.IsCancelled && box.State == ResultBox.Cancelled);
+        }
+
+        using (var box = new ResultBox())
+        {
+            var runs = 0;
+            Check("first TryRun executes the body", box.TryRun(() => { runs++; return "{\"ok\":1}"; }));
+            Check("second TryRun is rejected", !box.TryRun(() => { runs++; return "{}"; }));
+            Check("body ran exactly once", runs == 1);
+            Check("value preserved", box.Value == "{\"ok\":1}");
+            Check("state is Done", box.State == ResultBox.Done && !box.IsCancelled);
+            Check("cancel after completion fails", !box.TryCancel());
+        }
+
+        using (var box = new ResultBox())
+        {
+            Check("main thread can claim the box", box.TryBeginRun());
+            Check("cancel cannot pre-empt a running body", !box.TryCancel());
+            box.Complete("{\"done\":1}", null);
+            Check("running box completes once", box.State == ResultBox.Done && box.Value == "{\"done\":1}");
+        }
+    }
+
+    private static void RouterOpTableCoversNewTools()
+    {
+        Check("classify game_get_entity = Tool", CommandRouter.Classify("game_get_entity") == OpRoute.Tool);
+        Check("classify inspect_belt_raw = Tool", CommandRouter.Classify("inspect_belt_raw") == OpRoute.Tool);
+        Check("classify watch_entity = Tool", CommandRouter.Classify("watch_entity") == OpRoute.Tool);
+        Check("classify game_step_ticks = Tool", CommandRouter.Classify("game_step_ticks") == OpRoute.Tool);
+        Check("game_step_ticks is a write op", CommandRouter.IsWriteOp("game_step_ticks"));
+        Check("classify step_ticks alias = Tool", CommandRouter.Classify("step_ticks") == OpRoute.Tool);
+        Check("step_ticks alias is a write op", CommandRouter.IsWriteOp("step_ticks"));
+        Check("classify list_saves = Tool", CommandRouter.Classify("list_saves") == OpRoute.Tool);
+        Check("list_saves is not a write op", !CommandRouter.IsWriteOp("list_saves"));
+        Check("classify load_save = Tool", CommandRouter.Classify("load_save") == OpRoute.Tool);
+        Check("load_save is a write op", CommandRouter.IsWriteOp("load_save"));
+        Check("classify save_game = Tool", CommandRouter.Classify("save_game") == OpRoute.Tool);
+        Check("save_game is a write op", CommandRouter.IsWriteOp("save_game"));
+        Check("classify set_window_mode = Tool", CommandRouter.Classify("set_window_mode") == OpRoute.Tool);
+        Check("set_window_mode is a write op", CommandRouter.IsWriteOp("set_window_mode"));
+        Check("inspect_belt_raw is not a write op", !CommandRouter.IsWriteOp("inspect_belt_raw"));
+        Check("classify set_pause = MainThread", CommandRouter.Classify("set_pause") == OpRoute.MainThread);
+        Check("classify dev_take_item = MainThread", CommandRouter.Classify("dev_take_item") == OpRoute.MainThread);
+        Check("classify get_power = Immediate", CommandRouter.Classify("get_power") == OpRoute.Immediate);
+        Check("classify get_perf = Immediate", CommandRouter.Classify("get_perf") == OpRoute.Immediate);
+        Check("classify list_plugins = Immediate", CommandRouter.Classify("list_plugins") == OpRoute.Immediate);
+        Check("classify unknown = Unknown", CommandRouter.Classify("not_a_real_op") == OpRoute.Unknown);
+
+        var all = DspBridge.Tools.DspToolCatalog.AllToolNames();
+        var unique = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var n in all) unique.Add(n);
+        Check("tool catalog has 19 read + 5 write tools", all.Length == 24 && unique.Count == 24,
+            "len=" + all.Length + ", unique=" + unique.Count);
+
+        var tool = CommandRouter.Execute("{\"op\":\"game_get_entity\",\"args\":{\"entityId\":1}}");
+        Check("sync Execute refuses read-tool ops cleanly", tool.Contains("tool_requires_async_path"), tool);
+
+        CommandRouter.AllowWrites = false;
+        var step = CommandRouter.Execute("{\"op\":\"game_step_ticks\",\"args\":{\"count\":1}}");
+        Check("write gate blocks game_step_ticks via Execute", step.Contains("writes_disabled"), step);
+        var stepAlias = CommandRouter.Execute("{\"op\":\"step_ticks\",\"args\":{\"count\":1}}");
+        Check("write gate blocks step_ticks alias via Execute", stepAlias.Contains("writes_disabled"), stepAlias);
+        var loadBlocked = CommandRouter.Execute("{\"op\":\"load_save\",\"args\":{\"saveName\":\"$latest\"}}");
+        Check("write gate blocks load_save via Execute", loadBlocked.Contains("writes_disabled"), loadBlocked);
+        var saveBlocked = CommandRouter.Execute("{\"op\":\"save_game\",\"args\":{\"saveName\":\"test_1\"}}");
+        Check("write gate blocks save_game via Execute", saveBlocked.Contains("writes_disabled"), saveBlocked);
+        var winBlocked = CommandRouter.Execute("{\"op\":\"set_window_mode\",\"args\":{\"mode\":\"background\"}}");
+        Check("write gate blocks set_window_mode via Execute", winBlocked.Contains("writes_disabled"), winBlocked);
+        CommandRouter.AllowWrites = true;
+        try
+        {
+            var step2 = CommandRouter.Execute("{\"op\":\"game_step_ticks\",\"args\":{\"count\":1}}");
+            Check("game_step_ticks requires the async dispatcher path", step2.Contains("tool_requires_async_path"), step2);
+            var stepAlias2 = CommandRouter.Execute("{\"op\":\"step_ticks\",\"args\":{\"count\":1}}");
+            Check("step_ticks alias requires the async dispatcher path", stepAlias2.Contains("tool_requires_async_path"), stepAlias2);
+        }
+        finally
+        {
+            CommandRouter.AllowWrites = false;
+        }
+
+        var power = CommandRouter.Execute("{\"op\":\"get_power\",\"args\":{\"factoryIndex\":2}}");
+        Check("get_power served from snapshot data (D-B4)",
+            power.Contains("\"factoryIndex\":2") && power.Contains("\"schemaVersion\":1"), power);
+
+        var perf = CommandRouter.Execute("{\"op\":\"get_perf\"}");
+        Check("get_perf routed to MOD diagnostics", perf.Contains("\"stub\":\"perf\""), perf);
+
+        var exc = CommandRouter.Execute("{\"op\":\"get_exceptions\"}");
+        Check("get_exceptions routed to MOD diagnostics", exc.Contains("\"stub\":\"exceptions\""), exc);
     }
 
     private static void RouterBlocksWritesWhenDisabled()
@@ -176,36 +303,11 @@ internal static class Program
         }
     }
 
-    /// <summary>
-    /// A writable scratch directory for tests that need real files.
-    ///
-    /// %TEMP% is the normal choice, but a locked-down machine or a sandboxed CI runner can
-    /// deny writes there (UnauthorizedAccessException). Fall back to the build output folder
-    /// and then the current directory so the suite still runs everywhere.
-    /// </summary>
-    private static string CreateScratchDir(string prefix)
-    {
-        var candidates = new[]
-        {
-            Path.GetTempPath(),
-            AppContext.BaseDirectory,
-            Directory.GetCurrentDirectory()
-        };
-        foreach (var candidate in candidates)
-        {
-            if (string.IsNullOrWhiteSpace(candidate)) continue;
-            var dir = Path.Combine(candidate, prefix + "-" + Guid.NewGuid().ToString("N"));
-            try { Directory.CreateDirectory(dir); return dir; }
-            catch (Exception) { /* try the next candidate */ }
-        }
-        throw new InvalidOperationException("no writable scratch directory found (tried TEMP, base dir, cwd)");
-    }
-
     private static void LogTailRedactsToken()
     {
         const string token = "0123456789abcdef0123456789abcdef";
 
-        var root = CreateScratchDir("bridge-core-test");
+        var root = Path.Combine(Path.GetTempPath(), "bridge-core-test-" + Guid.NewGuid().ToString("N"));
         var logDir = Path.Combine(root, "BepInEx");
         Directory.CreateDirectory(logDir);
         var logPath = Path.Combine(logDir, "LogOutput.log");

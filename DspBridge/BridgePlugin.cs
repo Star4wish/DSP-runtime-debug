@@ -40,7 +40,7 @@ namespace DspBridge
     public class BridgePlugin : BaseUnityPlugin
     {
         public const string Guid = "org.yourname.dspbridge";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
 
         /// <summary>Hard cap on /command body size, enforced while streaming the request (D-B6).</summary>
         public const int MaxCommandBytes = 65536;

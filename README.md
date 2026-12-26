@@ -1,9 +1,9 @@
 # DSP runtime-debug
 
-戴森球计划（Dyson Sphere Program）**运行时在线调试工具**（**v1.1.0**，33 个 MCP 工具 + 6 个资源）：在游戏运行时让 MCP 客户端（Claude Code、Codex 等）**纯后台无焦点**读取真实游戏状态、枚举/自动读写测试存档、排查 Harmony 补丁与异常，并在受控开关下执行暂停、单步推进、切窗口模式等调试动作。
+戴森球计划（Dyson Sphere Program）**运行时在线调试工具**（**v1.2.0**，43 个 MCP 工具 + 6 个资源）：在游戏运行时让 MCP 客户端（Claude Code、Codex 等）**纯后台无焦点**读取真实游戏状态、离屏截图、检视/点击任意 UGUI（含自定义 MOD 面板）、枚举/自动读写测试存档、结构化配置产线/物流塔/研究队列，并在受控开关下执行暂停、单步推进、切窗口模式等调试动作。
 
-- **`DspBridge`**：游戏内 BepInEx 5 插件（`net472`，单 DLL 零第三方依赖），只监听本机回环 HTTP（`127.0.0.1:17890`），内置 Harmony 后台保活（失焦不暂停、可选失焦静音）、无焦点窗口化/置底/移屏、存档枚举/自动读档/前缀白名单测试存档、IcarusII 只读工具核心与 MOD 诊断工具。
-- **`DspMcpBridge`**：独立进程的 MCP 服务端（`net10.0`，stdio JSON-RPC，ModelContextProtocol 2.2.0），把桥接接口包装成 33 个 MCP 工具与 6 个 `dsp://` 资源。
+- **`DspBridge`**：游戏内 BepInEx 5 插件（`net472`，单 DLL 零第三方依赖），只监听本机回环 HTTP（`127.0.0.1:17890`），完整覆盖 **Phase 1（后台保活 + 无焦点窗口 + 存读档）+ Phase 2（离屏截图 + 通用 UGUI 自动化）+ Phase 3（结构化产线写工具）**。
+- **`DspMcpBridge`**：独立进程的 MCP 服务端（`net10.0`，stdio JSON-RPC，ModelContextProtocol 2.2.0），把桥接接口包装成 **43 个 MCP 工具**与 6 个 `dsp://` 资源。
 - 游戏未启动、未进存档或上游返回异常数据时，工具返回可读的业务错误，不破坏 MCP 协议；token 不进入给模型的文本。
 
 本仓库只跟踪**源码、脚本与文档**。二进制、SDK、NuGet 缓存、游戏引用程序集和本机生成的配置均由 `.gitignore` 排除。
@@ -21,7 +21,7 @@
 
 ## 使用方式一：下载精简运行包（只需安装 .NET 10 Runtime，无需 SDK）
 
-面向只想使用在线调试的用户：到本仓库 **Releases** 页面下载 `DSP-runtime-debug-v1.1.0-win-x64.zip` 解压即可。包内已包含预编译的 `DspMcpBridge`（含全部 NuGet 运行依赖）与 `game-side-patch`（Doorstop 3.4.0 + BepInEx 5.4.17 核心 + `DspBridge.dll`）以及全套运行/安装/验证脚本。
+面向只想使用在线调试的用户：到本仓库 **Releases** 页面下载 `DSP-runtime-debug-v1.2.0-win-x64.zip` 解压即可。包内已包含预编译的 `DspMcpBridge`（含全部 NuGet 运行依赖）与 `game-side-patch`（Doorstop 3.4.0 + BepInEx 5.4.17 核心 + `DspBridge.dll`）以及全套运行/安装/验证脚本。
 
 **唯一运行前提**：Windows x64，安装 **.NET 10 Runtime**（`Microsoft.NETCore.App 10.x`，[微软官方下载](https://dotnet.microsoft.com/download/dotnet/10.0) 安装 “.NET Runtime 10.0” 即可，不需要安装 SDK）。
 
@@ -68,18 +68,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\test-all.ps1
 
 详细要求、构建产物和完整命令见 [`docs/使用说明.md`](docs/使用说明.md) 与 [`docs/依赖与构建.md`](docs/依赖与构建.md)。
 
-## 新增能力（v1.1.0 + Phase 1 后台无焦点与自动存读档）
+## 新增能力（v1.2.0：Phase 1 + Phase 2 + Phase 3 全部落地）
 
-- **后台常驻保活**：Harmony Postfix 接管 `DSPGame.DetermineProgramStateInBackground`，配置 `[Bridge] KeepRunningInBackground = true` 时即使游戏设置开启“后台暂停”，失焦后主线程也持续响应 MCP/HTTP；`MuteInBackground = true` 可在失焦时自动静音。
-- **进程内无焦点窗口控制**：`dsp_set_window_mode`（`windowed` / `offscreen` / `background` / `show` / `fullscreen`），使用 `SWP_NOACTIVATE` 置底或移出虚拟桌面左侧，替代抢焦点的 `Alt+Enter`。
-- **存档枚举与自动读档**：`dsp_list_saves`（L0 只读，按 `saveTimeUtc` 识别真正最新存档，排除 `_autosave_tmp`）与 `dsp_load_save`（L1，支持 `$latest` / `$continue` / 显式存档名、`discardCurrent=true` 不覆盖 `_lastexit_`）。
-- **受限测试存档**：`dsp_save_game`（L1，仅存档内可用，拒绝主菜单 Demo 态；硬拒绝原版保留档名；强制 `[Bridge] AllowedSavePrefixes` 前缀白名单防止覆盖玩家正式存档）。
-- **冷启动免干预进档**：`[Bridge] AutoLoadSave` + `AutoLoadOnce`（或 `tools\dev-loop.ps1 -Mode up -LoadSave latest -Background -RequireSave`）。
+- **Phase 1（后台保活、无焦点窗口与自动存读档）**：
+  - Harmony Postfix 接管 `DSPGame.DetermineProgramStateInBackground`（`KeepRunningInBackground` / `MuteInBackground` / `BackgroundOnStartup`）。
+  - `dsp_set_window_mode`：进程内 `Screen.SetResolution` + `SWP_NOACTIVATE` 置底或移出虚拟桌面。
+  - `dsp_list_saves`（L0，按 `saveTimeUtc` 标记最新有效档）、`dsp_load_save`（L1，`$latest` / `$continue` / 显式档名 + `discardCurrent=true`）、`dsp_save_game`（L1，仅存档内 + 保留名黑名单 + `AllowedSavePrefixes` 前缀白名单）。
+  - `[Bridge] AutoLoadSave` + `tools\dev-loop.ps1 -Mode up -LoadSave latest -Background -RequireSave`。
+- **Phase 2（后台视觉与通用 UGUI 自动化）**：
+  - `dsp_capture_view`（L0）：离屏 `RenderTexture` 3D 截图（支持 `entityId` 俯视并在 `finally` 恢复相机）；可选 `includeUi=true` 走后台 `PrintWindow`（DIB 内存位图，最小化自动回退 `RenderTexture`）。
+  - `dsp_ui_inspect`（L0）与 `dsp_ui_action`（L1）：遍历激活 `Canvas`（原版与自定义 MOD 面板），后台无焦点执行 `click` / `set_toggle` / `set_text` / `set_value`。
+- **Phase 3（结构化产线写工具，均为 L1 仅存档内）**：
+  - `dsp_open_panel`、`dsp_set_inspect`、`dsp_set_recipe`（含旧物料与 `inc` 退回背包）、`dsp_set_storage_filter`、`dsp_set_station_slot`、`dsp_set_research`、`dsp_storage_transfer`（双向且保留 `inc` 守恒）。
 
 ## 安全与分享边界
 
 - 游戏内桥接只监听 `127.0.0.1`，使用临时 Bearer token；运行时信息在 `%LOCALAPPDATA%\DSPBridge\runtime.json`，不要提交或发到共享日志。
-- L1 写工具（`dsp_set_pause`、`dsp_dev_take_item`、`dsp_step_ticks`、`dsp_load_save`、`dsp_save_game`、`dsp_set_window_mode`）均受游戏侧 `[Bridge] AllowWrites` 总开关（~2s 热加载）门控，默认 `false` 拒绝写入；`dsp_save_game` 额外强制测试前缀白名单与保留档名黑名单。
+- 所有 L1 写工具均受游戏侧 `[Bridge] AllowWrites` 总开关（~2s 热加载）门控，默认 `false` 拒绝写入；`dsp_save_game` 额外强制测试前缀白名单与保留档名黑名单。
 - `tools/machine.config.ps1`、`.mcp.json`、`MCP-REGISTRATION.txt` 都由 `setup-machine.ps1` 按本机绝对路径生成，已忽略，不要提交。移动目录后请重跑配置脚本。
 - 分享给只使用的人时，优先给 **Releases 中的精简运行包**，不要把 `tools\dotnet-sdk`、`tools\nuget-packages`、`tools\refs`、本机日志或缓存打进去；仓库也不接受这些文件的提交。
 

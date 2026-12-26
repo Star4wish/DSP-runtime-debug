@@ -180,11 +180,14 @@ $expectedTools = @('dsp_health', 'dsp_get_state', 'dsp_get_catalog', 'dsp_get_pl
                    'dsp_game_get_production', 'dsp_game_get_research', 'dsp_game_get_logistics',
                    'dsp_game_get_entity', 'dsp_game_get_entities', 'dsp_game_trace_line',
                    'dsp_game_export_prototypes', 'dsp_watch_entity', 'dsp_dev_take_item', 'dsp_step_ticks',
-                   'dsp_list_saves', 'dsp_load_save', 'dsp_save_game', 'dsp_set_window_mode')
+                   'dsp_list_saves', 'dsp_load_save', 'dsp_save_game', 'dsp_set_window_mode',
+                   'dsp_capture_view', 'dsp_ui_inspect', 'dsp_ui_action',
+                   'dsp_open_panel', 'dsp_set_inspect', 'dsp_set_recipe',
+                   'dsp_set_storage_filter', 'dsp_set_station_slot', 'dsp_set_research', 'dsp_storage_transfer')
 foreach ($expected in $expectedTools) {
     Assert-That ("tool present: " + $expected) ($names -contains $expected)
 }
-Assert-That 'tools/list exposes exactly 33 tools' ($names.Count -eq 33) ("got " + $names.Count)
+Assert-That 'tools/list exposes exactly 43 tools' ($names.Count -eq 43) ("got " + $names.Count)
 $pauseTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_set_pause' }
 Assert-That 'dsp_set_pause is annotated readOnlyHint=false' ($pauseTool.annotations.readOnlyHint -eq $false)
 $stepTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_step_ticks' }
@@ -195,6 +198,10 @@ $saveTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_save_game' }
 Assert-That 'dsp_save_game is annotated readOnlyHint=false' ($saveTool.annotations.readOnlyHint -eq $false)
 $winTool = $tools.result.tools | Where-Object { $_.name -eq 'dsp_set_window_mode' }
 Assert-That 'dsp_set_window_mode is annotated readOnlyHint=false' ($winTool.annotations.readOnlyHint -eq $false)
+foreach ($wt in @('dsp_ui_action', 'dsp_open_panel', 'dsp_set_inspect', 'dsp_set_recipe', 'dsp_set_storage_filter', 'dsp_set_station_slot', 'dsp_set_research', 'dsp_storage_transfer')) {
+    $to = $tools.result.tools | Where-Object { $_.name -eq $wt }
+    Assert-That ($wt + ' is annotated readOnlyHint=false') ($to.annotations.readOnlyHint -eq $false)
+}
 
 # ---------------------------------------------------------------- resources/list
 $res = Send-Mcp -Method 'resources/list' -Params @{}
@@ -314,6 +321,32 @@ if (-not $Offline) {
     Assert-That 'set_window_mode payload reports mode and runInBackground' `
                 (($winText -match '"mode"\s*:\s*"background"') -and ($winText -match 'runInBackground')) $winText
 
+    # ---- Phase 2 & Phase 3 tools ----
+    $cap = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_capture_view'; arguments = @{ width = 640; height = 360 } }
+    $capText = Get-ToolText $cap
+    Assert-That 'dsp_capture_view stub call succeeds' ($cap.result.isError -ne $true) $capText
+    Assert-That 'capture_view payload reports path and method' (($capText -match '"path"') -and ($capText -match 'render_texture')) $capText
+
+    $uii = Send-Mcp -Method 'tools/call' -Params @{ name = 'dsp_ui_inspect'; arguments = @{ kind = 'button' } }
+    $uiiText = Get-ToolText $uii
+    Assert-That 'dsp_ui_inspect stub call succeeds' ($uii.result.isError -ne $true) $uiiText
+    Assert-That 'ui_inspect payload reports widgets array' ($uiiText -match '"widgets"') $uiiText
+
+    foreach ($callPair in @(
+        @{ Name = 'dsp_ui_action'; Args = @{ action = 'click'; path = 'UI Root/Overlay Canvas/In Game/StubButton' } },
+        @{ Name = 'dsp_open_panel'; Args = @{ panel = 'inventory'; open = $true } },
+        @{ Name = 'dsp_set_inspect'; Args = @{ entityId = 42 } },
+        @{ Name = 'dsp_set_recipe'; Args = @{ entityId = 42; recipeId = 1 } },
+        @{ Name = 'dsp_set_storage_filter'; Args = @{ entityId = 42; bans = 5; slotIndex = 0; filterItemId = 1104 } },
+        @{ Name = 'dsp_set_station_slot'; Args = @{ entityId = 42; slotIndex = 0; itemId = 1104; max = 1000; localLogic = 'Supply' } },
+        @{ Name = 'dsp_set_research'; Args = @{ action = 'enqueue'; techId = 1001 } },
+        @{ Name = 'dsp_storage_transfer'; Args = @{ entityId = 42; direction = 'take'; itemId = 1104; count = 5 } }
+    )) {
+        $resp = Send-Mcp -Method 'tools/call' -Params @{ name = $callPair.Name; arguments = $callPair.Args }
+        $respText = Get-ToolText $resp
+        Assert-That ($callPair.Name + ' stub call succeeds') ($resp.result.isError -ne $true) $respText
+    }
+
     # ---- sanitization of untrusted game text ----
     $stateText = Get-ToolText $state
     $previewPath = Join-Path $DspWs 'tmp\dsp_state_probe.txt'
@@ -353,7 +386,7 @@ if ($Offline) {
                         'dsp_tail_log', 'dsp_get_audit', 'dsp_list_planets',
                         'dsp_get_perf', 'dsp_get_exceptions', 'dsp_list_plugins', 'dsp_inspect_patches',
                         'dsp_inspect_belt_raw', 'dsp_game_get_overview', 'dsp_game_get_entity',
-                        'dsp_watch_entity', 'dsp_list_saves')) {
+                        'dsp_watch_entity', 'dsp_list_saves', 'dsp_capture_view', 'dsp_ui_inspect')) {
         $r = Send-Mcp -Method 'tools/call' -Params @{ name = $tool; arguments = @{} }
         $text = Get-ToolText $r
         Assert-That ("OFFLINE: " + $tool + " is a tool error, not a protocol error") `

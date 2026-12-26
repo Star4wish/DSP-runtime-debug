@@ -47,6 +47,9 @@ namespace DspBridge.Tools
             "get_exceptions",
             "watch_entity",
             "list_saves",
+            // Phase 2: off-screen capture & UGUI inspection (L0).
+            "capture_view",
+            "ui_inspect",
         };
 
         public static readonly string[] WriteToolNames =
@@ -56,6 +59,16 @@ namespace DspBridge.Tools
             "load_save",
             "save_game",
             "set_window_mode",
+            // Phase 2: UGUI action (L1).
+            "ui_action",
+            // Phase 3: structured factory / panel / research writes (L1).
+            "open_panel",
+            "set_inspect",
+            "set_recipe",
+            "set_storage_filter",
+            "set_station_slot",
+            "set_research",
+            "storage_transfer",
         };
 
         public static string[] AllToolNames()

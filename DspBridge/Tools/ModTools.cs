@@ -627,6 +627,18 @@ namespace DspBridge.Tools
             dispatcher.RegisterTool(new ListSavesTool());
             dispatcher.RegisterTool(new LoadSaveTool());
             dispatcher.RegisterTool(new SaveGameTool());
+            // Off-screen capture & generic UGUI automation tools (Phase 2).
+            dispatcher.RegisterTool(new CaptureViewTool());
+            dispatcher.RegisterTool(new UiInspectTool());
+            dispatcher.RegisterTool(new UiActionTool());
+            // Structured factory / panel / research write tools (Phase 3).
+            dispatcher.RegisterTool(new OpenPanelTool());
+            dispatcher.RegisterTool(new SetInspectTool());
+            dispatcher.RegisterTool(new SetRecipeTool());
+            dispatcher.RegisterTool(new SetStorageFilterTool());
+            dispatcher.RegisterTool(new SetStationSlotTool());
+            dispatcher.RegisterTool(new SetResearchTool());
+            dispatcher.RegisterTool(new StorageTransferTool());
         }
     }
 }

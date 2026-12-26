@@ -222,6 +222,17 @@ internal static class Program
         Check("save_game is a write op", CommandRouter.IsWriteOp("save_game"));
         Check("classify set_window_mode = Tool", CommandRouter.Classify("set_window_mode") == OpRoute.Tool);
         Check("set_window_mode is a write op", CommandRouter.IsWriteOp("set_window_mode"));
+        // Phase 2 & Phase 3 classification checks
+        foreach (var r in new[] { "capture_view", "ui_inspect" })
+        {
+            Check("classify " + r + " = Tool", CommandRouter.Classify(r) == OpRoute.Tool);
+            Check(r + " is not a write op", !CommandRouter.IsWriteOp(r));
+        }
+        foreach (var w in new[] { "ui_action", "open_panel", "set_inspect", "set_recipe", "set_storage_filter", "set_station_slot", "set_research", "storage_transfer" })
+        {
+            Check("classify " + w + " = Tool", CommandRouter.Classify(w) == OpRoute.Tool);
+            Check(w + " is a write op", CommandRouter.IsWriteOp(w));
+        }
         Check("inspect_belt_raw is not a write op", !CommandRouter.IsWriteOp("inspect_belt_raw"));
         Check("classify set_pause = MainThread", CommandRouter.Classify("set_pause") == OpRoute.MainThread);
         Check("classify dev_take_item = MainThread", CommandRouter.Classify("dev_take_item") == OpRoute.MainThread);
@@ -233,7 +244,7 @@ internal static class Program
         var all = DspBridge.Tools.DspToolCatalog.AllToolNames();
         var unique = new HashSet<string>(StringComparer.Ordinal);
         foreach (var n in all) unique.Add(n);
-        Check("tool catalog has 19 read + 5 write tools", all.Length == 24 && unique.Count == 24,
+        Check("tool catalog has 21 read + 13 write tools", all.Length == 34 && unique.Count == 34,
             "len=" + all.Length + ", unique=" + unique.Count);
 
         var tool = CommandRouter.Execute("{\"op\":\"game_get_entity\",\"args\":{\"entityId\":1}}");
@@ -250,6 +261,11 @@ internal static class Program
         Check("write gate blocks save_game via Execute", saveBlocked.Contains("writes_disabled"), saveBlocked);
         var winBlocked = CommandRouter.Execute("{\"op\":\"set_window_mode\",\"args\":{\"mode\":\"background\"}}");
         Check("write gate blocks set_window_mode via Execute", winBlocked.Contains("writes_disabled"), winBlocked);
+        foreach (var w in new[] { "ui_action", "open_panel", "set_inspect", "set_recipe", "set_storage_filter", "set_station_slot", "set_research", "storage_transfer" })
+        {
+            var blocked = CommandRouter.Execute("{\"op\":\"" + w + "\",\"args\":{}}");
+            Check("write gate blocks " + w + " via Execute", blocked.Contains("writes_disabled"), blocked);
+        }
         CommandRouter.AllowWrites = true;
         try
         {

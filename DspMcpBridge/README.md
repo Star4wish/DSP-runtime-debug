@@ -2,7 +2,7 @@
 
 MCP server that turns the in-game `DspBridge` HTTP endpoint into MCP tools and resources,
 so an LLM client (Claude Code, Codex, ...) can read live Dyson Sphere Program state and issue
-a small, audited set of debug actions. Version **1.1.0** (33 tools, 6 resources).
+a small, audited set of debug actions. Version **1.2.0** (43 tools, 6 resources).
 
 **Docs: see [`..\开发文档\在线调试环境-使用说明.md`](../开发文档/在线调试环境-使用说明.md) (usage)
 and [`..\开发文档\在线调试环境-踩坑与排查.md`](../开发文档/在线调试环境-踩坑与排查.md) (troubleshooting).**
@@ -94,10 +94,20 @@ presented as success.
 | `dsp_set_pause` | `set_pause` | `paused` | `requested,isPaused,error?` |
 | `dsp_dev_take_item` | `dev_take_item` | `planetId?(string), planetIndex?, entityId, itemId, count?` | `taken,points,perItem,playerAdded,playerPoints,remaining,remainingInc,returned,lost,lostInc,gridCount,gridPoints`; remainder is put back with proportional `inc`; validates `entity.id == entityId` |
 | `dsp_step_ticks` | `step_ticks` (legacy alias `game_step_ticks` still accepted by the bridge) | `count` (1..60) | paused-state only: `advancedTicks,startTick,endTick,pausedAfter,elapsedMs,completed`; auto re-pause (also on abort/timeout) |
-| `dsp_list_saves` | `list_saves` | `includeErrored?, nameContains?, limit?` | **L0 read-only** (menu & in-game): `latestSave,saves[saveName,kind,saveTimeUtc,saveTimeLocal,gameTick,fileSize,gameVersion,clusterString,isSandboxMode,isPeaceMode,corrupt,isLatest,hasModDsv,hasDspCore]` |
-| `dsp_load_save` | `load_save` | `saveName="$latest", waitReady=true, discardCurrent=false, sandboxOverride?` | menu & in-game cross-frame load; `$latest` picks newest valid by `saveTimeUtc`, `$continue` matches vanilla Continue; `discardCurrent=true` skips overwriting `_lastexit_` |
-| `dsp_save_game` | `save_game` | `saveName, overwrite=true` | **in-game only** (refuses main menu demo); rejects reserved names and enforces `[Bridge] AllowedSavePrefixes` whitelist |
-| `dsp_set_window_mode` | `set_window_mode` | `mode="background", width=0, height=0, activate=false` | menu & in-game no-activate window mode (`windowed` / `offscreen` / `background` / `show` / `fullscreen`) |
+| `dsp_list_saves` | `list_saves` | `includeErrored?, nameContains?, limit?` | **L0 read-only** (menu & in-game): `latestSave,saves[...]` |
+| `dsp_load_save` | `load_save` | `saveName="$latest", waitReady=true, discardCurrent=false, sandboxOverride?` | menu & in-game cross-frame load; `discardCurrent=true` skips overwriting `_lastexit_` |
+| `dsp_save_game` | `save_game` | `saveName, overwrite=true` | **in-game only**; rejects reserved names and enforces `[Bridge] AllowedSavePrefixes` |
+| `dsp_set_window_mode` | `set_window_mode` | `mode="background", width=0, height=0, activate=false` | menu & in-game no-activate window mode (`windowed`/`offscreen`/`background`/`show`/`fullscreen`) |
+| `dsp_capture_view` | `capture_view` | `width=1280, height=720, includeUi=false, entityId=0, distance=18, pitchDeg=45, yawDeg=0, fileName?, returnBase64=false` | **L0 read-only** off-screen `RenderTexture` capture (optional `PrintWindow` UI capture) |
+| `dsp_ui_inspect` | `ui_inspect` | `rootContains?, nameContains?, textContains?, kind="all", interactableOnly=true, limit=100` | **L0 read-only** active UGUI canvas widget scanner |
+| `dsp_ui_action` | `ui_action` | `action="click", path?, nameContains?, textContains?, kind="all", index=-1, text?, boolValue=false, numValue=0, submit=true` | menu & in-game focusless UGUI interaction (`click`/`set_toggle`/`set_text`/`set_value`) |
+| `dsp_open_panel` | `open_panel` | `panel, open=true` | in-game vanilla panel control (`inventory`/`tech_tree`/`starmap`/`replicator`/`production`/`blueprints`/`mecha`/`mech_lab`/`control_panel`/`dashboard`/`dyson_editor`/`globemap`/`close_all`) |
+| `dsp_set_inspect` | `set_inspect` | `entityId=0, objectType="Entity", clear=false` | in-game `actionInspect` target setter |
+| `dsp_set_recipe` | `set_recipe` | `planetId=0, entityId, recipeId=0` | in-game assembler/lab recipe switch with `inc` refund |
+| `dsp_set_storage_filter` | `set_storage_filter` | `planetId=0, entityId, bans?, slotIndex=-1, filterItemId=0` | in-game storage `bans` & slot filter (`slot_not_empty` guard) |
+| `dsp_set_station_slot` | `set_station_slot` | `planetId=0, entityId, slotIndex=0, itemId=0, max=0, localLogic="None", remoteLogic="None"` | in-game logistics station slot config via `SetStationStorage` |
+| `dsp_set_research` | `set_research` | `action="enqueue", techId=0` | in-game tech queue control (`start`/`enqueue`/`remove`/`dequeue`/`clear_queue`) |
+| `dsp_storage_transfer` | `storage_transfer` | `planetId=0, entityId, direction="take", itemId, count=1` | in-game bidirectional storage/station <-> player transfer with `inc` conservation |
 
 `AllowWrites` is hot-reloaded by the game side within ~2 s (runtime.json is rewritten), so
 `DspWriteTools` re-reads `runtime.json` on every call. In `DSP_BRIDGE_STUB` mode the
@@ -158,8 +168,7 @@ invoke / `Process.Start`). Exposing L4 would make every other guard meaningless.
 
 `DSP_BRIDGE_STUB=<json file>` makes every call answer from a canned payload instead of the
 game. It exists so the whole MCP layer can be verified without launching the game; see
-`tools\stub-runtime.json` and `tools\verify-mcp.ps1` (covers all 33 tools including the
-read/save/window tools and the write path).
+`tools\stub-runtime.json` and `tools\verify-mcp.ps1` (covers all 43 tools).
 
 ## Tests
 

@@ -23,7 +23,7 @@
     <CodePage>65001</CodePage>
     <AssemblyName>DspBridge</AssemblyName>
     <RootNamespace>DspBridge</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>
@@ -70,6 +70,14 @@
     </Reference>
     <Reference Include="UnityEngine.JSONSerializeModule">
       <HintPath>$(RefsDir)\UnityEngine.JSONSerializeModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(RefsDir)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(RefsDir)\UnityEngine.UIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <!-- Ported IcarusII tools read Configs.builtin.generalIconMapping (TextIconMapping/IconConfig). -->

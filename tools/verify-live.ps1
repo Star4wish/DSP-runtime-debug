@@ -426,13 +426,19 @@ try {
         }
     }
     else {
-        foreach ($wop in @('load_save', 'save_game', 'set_window_mode')) {
-            $wr = Invoke-Cmd ('{"op":"' + $wop + '","args":{"saveName":"test_gate","mode":"background"}}')
+        foreach ($wop in @('load_save', 'save_game', 'set_window_mode', 'ui_action', 'open_panel', 'set_inspect', 'set_recipe', 'set_storage_filter', 'set_station_slot', 'set_research', 'storage_transfer')) {
+            $wr = Invoke-Cmd ('{"op":"' + $wop + '","args":{"saveName":"test_gate","mode":"background","panel":"inventory","action":"click","path":"x","entityId":1,"itemId":1104,"count":1}}')
             Write-Result ($wop + ' is refused while AllowWrites=false') ($wr.error -eq 'writes_disabled') ($wr | ConvertTo-Json -Compress)
         }
     }
+    # Phase 2 read-only tools work with AllowWrites=false
+    $uii = Invoke-Cmd '{"op":"ui_inspect","args":{"limit":10}}'
+    Write-Result 'ui_inspect answers ok and returns widgets array' (($uii.ok -eq $true) -and ($null -ne $uii.data.widgets)) ("matched=" + $uii.data.matched)
+    $cap = Invoke-Cmd '{"op":"capture_view","args":{"width":320,"height":180,"fileName":"verify_live_phase2"}}'
+    Write-Result 'capture_view offscreen RenderTexture produces non-empty png' (($cap.ok -eq $true) -and ($cap.data.bytes -gt 1000) -and (Test-Path $cap.data.path)) ("bytes=" + $cap.data.bytes + " method=" + $cap.data.method + " nonBlack=" + $cap.data.nonBlackRatio)
+    if ($cap.data.path -and (Test-Path $cap.data.path)) { Remove-Item $cap.data.path -Force -ErrorAction SilentlyContinue }
 }
-catch { Write-Result 'Phase 1 save/window checks answer' $false $_.Exception.Message }
+catch { Write-Result 'Phase 1/2/3 checks answer' $false $_.Exception.Message }
 
 Write-Host ""
 Write-Host "=== summary ===" -ForegroundColor Cyan

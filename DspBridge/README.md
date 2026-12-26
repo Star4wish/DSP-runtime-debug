@@ -1,7 +1,7 @@
 # DspBridge
 
 In-game BepInEx 5 plugin that exposes a loopback HTTP endpoint for LLM-driven runtime
-debugging of Dyson Sphere Program. Version **1.1.0**.
+debugging of Dyson Sphere Program. Version **1.2.0**.
 
 **Docs: see [`..\开发文档\在线调试环境-使用说明.md`](../开发文档/在线调试环境-使用说明.md) (usage)
 and [`..\开发文档\在线调试环境-踩坑与排查.md`](../开发文档/在线调试环境-踩坑与排查.md) (troubleshooting).**
@@ -23,7 +23,7 @@ Since v1.1.0 (`D-B4`) `/command` is **not** wrapped in one big `InvokeOnMain`. I
 |---|---|---|
 | Immediate | HTTP thread (snapshot/cached data/file IO) | `get_health`, `get_state`, `get_catalog`, `get_power`, `get_planet_power`, `list_planets`, `find_items`, `get_log_tail`, `get_audit`, `list_plugins`, `inspect_patches`, `get_perf`, `get_exceptions` |
 | MainThread | Unity main thread via `ResultBox` (atomic cancel, no late re-enqueue) | `set_pause`, `dev_take_item` |
-| Tool | Unity main thread, per-frame `GameToolDispatcher` jobs (TTL cache, timeout, cancel; `IMenuCapableTool` allowed outside a save) | `game_get_overview`, `game_get_player`, `game_get_planet`, `game_get_planets`, `game_get_power`, `game_get_production`, `game_get_research`, `game_get_logistics`, `game_get_entity`, `game_get_entities`, `game_trace_line`, `game_export_prototypes`, `inspect_belt_raw`, `watch_entity`, `list_saves`, `load_save` (L1, menu-capable), `save_game` (L1, in-game only + prefix whitelist), `set_window_mode` (L1, menu-capable), `step_ticks` (L1, canonical) / `game_step_ticks` (L1, legacy alias, same handler + gate) |
+| Tool | Unity main thread, per-frame `GameToolDispatcher` jobs (TTL cache, timeout, cancel; `IMenuCapableTool` allowed outside a save) | `game_get_overview`, `game_get_player`, `game_get_planet`, `game_get_planets`, `game_get_power`, `game_get_production`, `game_get_research`, `game_get_logistics`, `game_get_entity`, `game_get_entities`, `game_trace_line`, `game_export_prototypes`, `inspect_belt_raw`, `watch_entity`, `list_saves`, `capture_view`, `ui_inspect`, `load_save` (L1, menu-capable), `save_game` (L1, in-game only + prefix whitelist), `set_window_mode` (L1, menu-capable), `ui_action` (L1, menu-capable), `open_panel` (L1), `set_inspect` (L1), `set_recipe` (L1), `set_storage_filter` (L1), `set_station_slot` (L1), `set_research` (L1), `storage_transfer` (L1), `step_ticks` (L1, canonical) / `game_step_ticks` (L1, legacy alias, same handler + gate) |
 
 The listener thread only parses HTTP and queues work; every Unity/game access happens on
 the main thread (in `Update()` for tools/jobs, or inline for short write ops).

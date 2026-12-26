@@ -272,6 +272,71 @@
     },
     "meta": { "tool": "set_window_mode", "truncated": false }, "stub": true
   },
+  "capture_view": {
+    "schemaVersion": 1, "ok": true, "tool": "capture_view", "elapsedMs": 42,
+    "data": {
+      "path": "C:\\Stub\\BepInEx\\DspBridge-captures\\capture-stub.png",
+      "method": "render_texture", "width": 1280, "height": 720, "bytes": 123456,
+      "nonBlackRatio": 0.94, "includeUi": false, "isFocused": false,
+      "display": "已离屏截图 1280x720 (render_texture)"
+    },
+    "meta": { "tool": "capture_view", "truncated": false }, "stub": true
+  },
+  "ui_inspect": {
+    "schemaVersion": 1, "ok": true, "tool": "ui_inspect", "elapsedMs": 5,
+    "data": {
+      "matched": 1, "returned": 1, "truncated": false,
+      "widgets": [
+        { "path": "UI Root/Overlay Canvas/In Game/StubButton", "name": "StubButton", "kind": "button", "text": "OK", "value": "0", "interactable": true, "canvas": "Overlay Canvas", "sortOrder": 10 }
+      ],
+      "display": "扫描到 1 个 UI 控件，返回 1 个"
+    },
+    "meta": { "tool": "ui_inspect", "truncated": false }, "stub": true
+  },
+  "ui_action": {
+    "schemaVersion": 1, "ok": true, "tool": "ui_action", "elapsedMs": 4,
+    "data": {
+      "matchedPath": "UI Root/Overlay Canvas/In Game/StubButton", "kind": "button", "action": "click",
+      "before": "0", "after": "0", "canvas": "Overlay Canvas",
+      "display": "已执行 UI 操作 click"
+    },
+    "meta": { "tool": "ui_action", "truncated": false }, "stub": true
+  },
+  "open_panel": {
+    "schemaVersion": 1, "ok": true, "tool": "open_panel", "elapsedMs": 2,
+    "data": { "panel": "inventory", "open": true, "display": "面板 inventory 已打开" },
+    "meta": { "tool": "open_panel", "truncated": false }, "stub": true
+  },
+  "set_inspect": {
+    "schemaVersion": 1, "ok": true, "tool": "set_inspect", "elapsedMs": 2,
+    "data": { "inspectType": "Entity", "inspectId": 42, "display": "已设置检视目标 Entity #42" },
+    "meta": { "tool": "set_inspect", "truncated": false }, "stub": true
+  },
+  "set_recipe": {
+    "schemaVersion": 1, "ok": true, "tool": "set_recipe", "elapsedMs": 3,
+    "data": { "planetId": 132, "entityId": 42, "kind": "assembler", "oldRecipeId": 0, "newRecipeId": 1, "refunded": [], "display": "assembler #42 配方已切换" },
+    "meta": { "tool": "set_recipe", "truncated": false }, "stub": true
+  },
+  "set_storage_filter": {
+    "schemaVersion": 1, "ok": true, "tool": "set_storage_filter", "elapsedMs": 2,
+    "data": { "planetId": 132, "entityId": 42, "storageId": 7, "size": 30, "prevBans": 0, "bans": 5, "slotIndex": 0, "prevFilterItemId": 0, "filterItemId": 1104, "display": "储物箱 #42 设置更新" },
+    "meta": { "tool": "set_storage_filter", "truncated": false }, "stub": true
+  },
+  "set_station_slot": {
+    "schemaVersion": 1, "ok": true, "tool": "set_station_slot", "elapsedMs": 3,
+    "data": { "planetId": 132, "entityId": 42, "stationId": 3, "slotIndex": 0, "itemId": 1104, "max": 1000, "localLogic": "Supply", "remoteLogic": "None", "display": "物流塔 #42 槽位[0] 已设" },
+    "meta": { "tool": "set_station_slot", "truncated": false }, "stub": true
+  },
+  "set_research": {
+    "schemaVersion": 1, "ok": true, "tool": "set_research", "elapsedMs": 2,
+    "data": { "action": "enqueue", "techId": 1001, "currentTech": 1001, "queueLength": 1, "queue": [1001], "display": "研究队列已更新" },
+    "meta": { "tool": "set_research", "truncated": false }, "stub": true
+  },
+  "storage_transfer": {
+    "schemaVersion": 1, "ok": true, "tool": "storage_transfer", "elapsedMs": 3,
+    "data": { "planetId": 132, "entityId": 42, "targetKind": "storage", "direction": "take", "itemId": 1104, "requested": 5, "moved": 5, "movedInc": 150, "returned": 0, "lost": 0, "lostInc": 0, "display": "storage #42 take item=1104" },
+    "meta": { "tool": "storage_transfer", "truncated": false }, "stub": true
+  },
 
   "_default": { "error": "unknown_or_disabled_op", "stub": true }
 }

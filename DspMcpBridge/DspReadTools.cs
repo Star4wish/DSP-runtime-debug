@@ -326,6 +326,41 @@ public sealed class DspReadTools
         CancellationToken ct = default)
         => Call("list_saves", new { includeErrored, nameContains, limit = limit <= 0 ? 50 : limit }, ct);
 
+    // ================================================================== Phase 2: off-screen capture & UGUI inspect
+
+    [McpServerTool(Name = "dsp_capture_view", ReadOnly = true, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("后台离屏截图（L0 只读，零抢焦点）：默认走 GameCamera RenderTexture 离屏管线，即使窗口被遮挡、移出屏幕或最小化也能截出 3D 场景。"
+               + "传 entityId 可临时俯视对准目标建筑并在 finally 自动恢复相机位姿。includeUi=true 时优先用后台 PrintWindow 抓取含 UGUI 画面（最小化时自动回退 RenderTexture）。"
+               + "图片统一保存至 BepInEx\\DspBridge-captures\\，默认仅返回路径与元信息；需要内联数据时传 returnBase64=true（<=512KB）。")]
+    public Task<CallToolResult> CaptureViewAsync(
+        [Description("截图宽度，默认 1280，范围 160..1920。")] int width = 1280,
+        [Description("截图高度，默认 720，范围 160..1080。")] int height = 720,
+        [Description("true = 尝试通过后台 PrintWindow 连同 UGUI 一起抓图（窗口未最小化时生效）。")] bool includeUi = false,
+        [Description("可选：星球数字 id（0 = 当前星球）。")] int planetId = 0,
+        [Description("可选：俯视对准的建筑 entityId（>0 生效）。")] int entityId = 0,
+        [Description("俯视相机距离，默认 18（3..200）。")] double distance = 18.0,
+        [Description("俯视仰角（度），默认 45（5..88）。")] double pitchDeg = 45.0,
+        [Description("俯视偏航角（度），默认 0。")] double yawDeg = 0.0,
+        [Description("可选：输出文件名（不含路径，自动写入 DspBridge-captures\\）。")] string fileName = null,
+        [Description("是否附带 base64 PNG 数据（<=512KB），默认 false。")] bool returnBase64 = false,
+        CancellationToken ct = default)
+        => Call("capture_view", new { width, height, includeUi, planetId, entityId, distance, pitchDeg, yawDeg, fileName, returnBase64 }, ct);
+
+    [McpServerTool(Name = "dsp_ui_inspect", ReadOnly = true, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("通用 UGUI 无焦点控件检视（L0 只读，主菜单与存档内均可用）：遍历当前激活的 Canvas（含原版 UIRoot/弹窗与各 MOD 自定义面板），"
+               + "返回 path/name/kind/text/value/interactable/canvas/sortOrder/rect，配合 dsp_ui_action 在后台精准操作 UI 无需猜坐标。")]
+    public Task<CallToolResult> UiInspectAsync(
+        [Description("可选：Canvas 或路径包含的子串。")] string rootContains = null,
+        [Description("可选：控件名或路径包含的子串。")] string nameContains = null,
+        [Description("可选：文本或当前值包含的子串。")] string textContains = null,
+        [Description("控件类型过滤：all / button / toggle / input / dropdown / slider / text / all_with_text，默认 all。")] string kind = "all",
+        [Description("是否只返回可交互控件，默认 true（kind=text 时自动忽略）。")] bool interactableOnly = true,
+        [Description("最多返回条数，默认 100，上限 300。")] int limit = 100,
+        CancellationToken ct = default)
+        => Call("ui_inspect", new { rootContains, nameContains, textContains, kind = string.IsNullOrWhiteSpace(kind) ? "all" : kind, interactableOnly, limit = limit <= 0 ? 100 : limit }, ct);
+
     // ------------------------------------------------------------------ helpers
 
     private Task<CallToolResult> Call(string op, object args, CancellationToken ct)

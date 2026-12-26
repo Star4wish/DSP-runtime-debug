@@ -168,8 +168,8 @@ if ($null -ne $tools -and $null -ne $tools.result -and $null -ne $tools.result.t
 }
 Write-Result "initialize returned a result" ($null -ne $init -and $null -ne $init.result)
 Write-Result "tools/list exposes dsp_health" ($toolNames -contains 'dsp_health') ("tools: " + ($toolNames -join ', '))
-Write-Result "tools/list exposes 33 tools incl. Phase 1 tools" `
-             (($toolNames.Count -eq 33) -and ($toolNames -contains 'dsp_list_saves') -and ($toolNames -contains 'dsp_load_save') -and ($toolNames -contains 'dsp_save_game') -and ($toolNames -contains 'dsp_set_window_mode')) `
+Write-Result "tools/list exposes 43 tools incl. Phase 1/2/3 tools" `
+             (($toolNames.Count -eq 43) -and ($toolNames -contains 'dsp_list_saves') -and ($toolNames -contains 'dsp_load_save') -and ($toolNames -contains 'dsp_save_game') -and ($toolNames -contains 'dsp_set_window_mode') -and ($toolNames -contains 'dsp_capture_view') -and ($toolNames -contains 'dsp_ui_inspect') -and ($toolNames -contains 'dsp_ui_action') -and ($toolNames -contains 'dsp_set_recipe') -and ($toolNames -contains 'dsp_storage_transfer')) `
              ("count=" + $toolNames.Count)
 
 # ---- dsp_health must report THIS game's pid: that is what proves the live link

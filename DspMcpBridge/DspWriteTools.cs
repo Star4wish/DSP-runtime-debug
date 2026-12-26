@@ -136,6 +136,141 @@ public sealed class DspWriteTools
         return result;
     }
 
+    // ================================================================== Phase 2: UGUI action (L1)
+
+    [McpServerTool(Name = "dsp_ui_action", ReadOnly = false, Destructive = false,
+                   Idempotent = false, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：通用 UGUI 无焦点交互（主菜单与存档内均可用，不抢焦点、不占鼠标）。"
+               + "可先用 dsp_ui_inspect 取得 path，或通过 nameContains/textContains（多匹配需传 index）定位。"
+               + "支持 action = click / set_toggle / set_text / set_value。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> UiActionAsync(
+        [Description("动作：click / set_toggle / set_text / set_value。")] string action = "click",
+        [Description("推荐：来自 dsp_ui_inspect 的精确路径（大小写不敏感）。")] string path = null,
+        [Description("可选：Canvas/路径子串过滤。")] string rootContains = null,
+        [Description("可选：控件名或路径子串。")] string nameContains = null,
+        [Description("可选：控件文本或当前值子串。")] string textContains = null,
+        [Description("可选：类型过滤（all / button / toggle / input / dropdown / slider）。")] string kind = "all",
+        [Description("多匹配时的下标（0-based）；-1 表示要求唯一匹配。")] int index = -1,
+        [Description("set_text 时要填入的文本。")] string text = null,
+        [Description("set_toggle 时目标布尔值。")] bool boolValue = false,
+        [Description("set_value 时目标数值（Slider 浮点 / Dropdown 整数索引）。")] double numValue = 0.0,
+        [Description("set_text 时是否同时触发 onEndEdit，默认 true。")] bool submit = true,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("ui_action",
+            new { action, path, rootContains, nameContains, textContains, kind, index, text, boolValue, numValue, submit },
+            ct).ConfigureAwait(false);
+        _log.LogInformation("ui_action({Action}, path={Path}) 已发送", action, path);
+        return result;
+    }
+
+    // ================================================================== Phase 3: structured factory write tools (L1)
+
+    [McpServerTool(Name = "dsp_open_panel", ReadOnly = false, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：在后台直接打开/关闭原版 UI 面板（零模拟按键，仅存档内可用）。"
+               + "panel 支持 inventory / tech_tree / starmap / replicator / production / blueprints / mecha / mech_lab / control_panel / dashboard / dyson_editor / globemap / close_all。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> OpenPanelAsync(
+        [Description("面板名称。")] string panel,
+        [Description("true = 打开，false = 关闭。")] bool open = true,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("open_panel", new { panel, open }, ct).ConfigureAwait(false);
+        _log.LogInformation("open_panel({Panel}, open={Open}) 已发送", panel, open);
+        return result;
+    }
+
+    [McpServerTool(Name = "dsp_set_inspect", ReadOnly = false, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：直接设置或清除玩家当前检视目标（actionInspect.inspectId），便于后续工具省略 entityId 或配合调试面板查看。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> SetInspectAsync(
+        [Description("目标 id（entityId 等）；clear=true 或 <=0 时清除检视。")] int entityId = 0,
+        [Description("对象类型：Entity / Vegetable / Vein / Prebuild / Enemy / Ruin / Craft，默认 Entity。")] string objectType = "Entity",
+        [Description("true = 清除当前检视目标。")] bool clear = false,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("set_inspect", new { entityId, objectType, clear }, ct).ConfigureAwait(false);
+        _log.LogInformation("set_inspect({Type}, {Id}, clear={Clear}) 已发送", objectType, entityId, clear);
+        return result;
+    }
+
+    [McpServerTool(Name = "dsp_set_recipe", ReadOnly = false, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：设置或清除制造台/熔炉/研究站的配方（recipeId=0 清除），并按原版规则将旧原料（含 inc）与产物退回玩家背包。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> SetRecipeAsync(
+        [Description("星球数字 id（0 = 当前星球）。")] int planetId = 0,
+        [Description("建筑实体 id。")] int entityId = 0,
+        [Description("目标配方 id（0 = 清除）。")] int recipeId = 0,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("set_recipe", new { planetId, entityId, recipeId }, ct).ConfigureAwait(false);
+        _log.LogInformation("set_recipe(entity={EntityId}, recipe={RecipeId}) 已发送", entityId, recipeId);
+        return result;
+    }
+
+    [McpServerTool(Name = "dsp_set_storage_filter", ReadOnly = false, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：设置储物箱禁用格数（bans）与/或指定槽位的物品过滤（slotIndex + filterItemId，0 = 清除过滤）。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> SetStorageFilterAsync(
+        [Description("星球数字 id（0 = 当前星球）。")] int planetId = 0,
+        [Description("储物箱实体 id。")] int entityId = 0,
+        [Description("可选：禁用格数（0..size）。")] int? bans = null,
+        [Description("可选：过滤槽位下标（0-based）。")] int slotIndex = -1,
+        [Description("过滤物品 id（0 = 清除过滤）。")] int filterItemId = 0,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("set_storage_filter", new { planetId, entityId, bans, slotIndex, filterItemId }, ct).ConfigureAwait(false);
+        _log.LogInformation("set_storage_filter(entity={EntityId}, bans={Bans}, slot={Slot}, filter={Filter}) 已发送", entityId, bans, slotIndex, filterItemId);
+        return result;
+    }
+
+    [McpServerTool(Name = "dsp_set_station_slot", ReadOnly = false, Destructive = false,
+                   Idempotent = true, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：调用原版 PlanetTransport.SetStationStorage 配置行星/星际物流塔槽位（物品、上限、本地/星际供需模式）。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> SetStationSlotAsync(
+        [Description("星球数字 id（0 = 当前星球）。")] int planetId = 0,
+        [Description("物流塔实体 id。")] int entityId = 0,
+        [Description("槽位下标（0-based）。")] int slotIndex = 0,
+        [Description("物品 id（0 = 清空槽位）。")] int itemId = 0,
+        [Description("存储上限。")] int max = 0,
+        [Description("本地模式：None / Supply / Demand。")] string localLogic = "None",
+        [Description("星际模式：None / Supply / Demand。")] string remoteLogic = "None",
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("set_station_slot", new { planetId, entityId, slotIndex, itemId, max, localLogic, remoteLogic }, ct).ConfigureAwait(false);
+        _log.LogInformation("set_station_slot(entity={EntityId}, slot={Slot}, item={Item}) 已发送", entityId, slotIndex, itemId);
+        return result;
+    }
+
+    [McpServerTool(Name = "dsp_set_research", ReadOnly = false, Destructive = false,
+                   Idempotent = false, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：控制科技研究队列（action = start / enqueue / remove / dequeue / clear_queue）。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> SetResearchAsync(
+        [Description("动作：start / enqueue / remove / dequeue / clear_queue。")] string action = "enqueue",
+        [Description("科技 id（start / enqueue / remove 时必填）。")] int techId = 0,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("set_research", new { action, techId }, ct).ConfigureAwait(false);
+        _log.LogInformation("set_research({Action}, tech={TechId}) 已发送", action, techId);
+        return result;
+    }
+
+    [McpServerTool(Name = "dsp_storage_transfer", ReadOnly = false, Destructive = false,
+                   Idempotent = false, OpenWorld = false, UseStructuredContent = false)]
+    [Description("L1 写操作：在玩家背包与储物箱/物流塔之间双向转移物品（direction = take / put），完整保留原版 inc 增产/品质点数守恒，余量自动退回。需要 [Bridge] AllowWrites = true。")]
+    public async Task<CallToolResult> StorageTransferAsync(
+        [Description("星球数字 id（0 = 当前星球）。")] int planetId = 0,
+        [Description("建筑实体 id（储物箱或物流塔）。")] int entityId = 0,
+        [Description("方向：take（建筑->背包）或 put（背包->建筑）。")] string direction = "take",
+        [Description("物品 id。")] int itemId = 0,
+        [Description("转移数量，默认 1。")] int count = 1,
+        CancellationToken ct = default)
+    {
+        var result = await RunWriteAsync("storage_transfer", new { planetId, entityId, direction, itemId, count = count <= 0 ? 1 : count }, ct).ConfigureAwait(false);
+        _log.LogInformation("storage_transfer({Dir}, entity={EntityId}, item={Item}, count={Count}) 已发送", direction, entityId, itemId, count);
+        return result;
+    }
+
     // ------------------------------------------------------------------ shared write path
 
     private async Task<CallToolResult> RunWriteAsync(string op, object args, CancellationToken ct)

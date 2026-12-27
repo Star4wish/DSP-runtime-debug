@@ -4,8 +4,9 @@ MCP server that turns the in-game `DspBridge` HTTP endpoint into MCP tools and r
 so an LLM client (Claude Code, Codex, ...) can read live Dyson Sphere Program state and issue
 a small, audited set of debug actions. Version **1.2.0** (43 tools, 6 resources).
 
-**Docs: see [`..\开发文档\在线调试环境-使用说明.md`](../开发文档/在线调试环境-使用说明.md) (usage)
-and [`..\开发文档\在线调试环境-踩坑与排查.md`](../开发文档/在线调试环境-踩坑与排查.md) (troubleshooting).**
+**Docs: see [`../docs/使用说明.md`](../docs/使用说明.md) (usage),
+[`../docs/踩坑与排查.md`](../docs/踩坑与排查.md) (troubleshooting), and
+[`../docs/IcarusII-工具参考.md`](../docs/IcarusII-工具参考.md) (IcarusII tools).**
 
 ## Why it is a separate process
 

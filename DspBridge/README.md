@@ -3,8 +3,9 @@
 In-game BepInEx 5 plugin that exposes a loopback HTTP endpoint for LLM-driven runtime
 debugging of Dyson Sphere Program. Version **1.2.0**.
 
-**Docs: see [`..\开发文档\在线调试环境-使用说明.md`](../开发文档/在线调试环境-使用说明.md) (usage)
-and [`..\开发文档\在线调试环境-踩坑与排查.md`](../开发文档/在线调试环境-踩坑与排查.md) (troubleshooting).**
+**Docs: see [`../docs/使用说明.md`](../docs/使用说明.md) (usage),
+[`../docs/踩坑与排查.md`](../docs/踩坑与排查.md) (troubleshooting), and
+[`../docs/IcarusII-工具参考.md`](../docs/IcarusII-工具参考.md) (IcarusII tools).**
 
 This file is ASCII-only on purpose: it is the quick reference for the component itself.
 

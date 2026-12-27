@@ -1,15 +1,17 @@
 # IcarusII（游戏内 AI / 工具通道）· 集成与无人值守调试
 
-> 本文是 [`在线调试环境-使用说明.md`](使用说明.md) 的补充章节，记录 **IcarusII 1.2.342**
+> 本文是 [`使用说明.md`](使用说明.md) 的补充章节，记录 **IcarusII 1.2.342**
 > 在本机的接入方式、两条驱动路径（`!tool` 直调 / AI 对话）、权限放行语义、以及实测结论。
-> 踩坑汇总见文末 §9；环境级坑仍以 [`在线调试环境-踩坑与排查.md`](踩坑与排查.md) 为准。
+> 逐项工具参数/返回/限制与权限细节见 [`IcarusII-工具参考.md`](IcarusII-工具参考.md)。
+> 踩坑汇总见文末 §9；环境级坑仍以 [`踩坑与排查.md`](踩坑与排查.md) 为准。
 
 ---
 
 ## 0. 一句话
 
-IcarusII = **游戏内 AI 助手插件** + **本地 sidecar 进程**（`ws://127.0.0.1:8765/`）。它把 40+ 个游戏工具
-（读状态、改配方/仓库/研究、uGUI 快照与合成点击、其它 BepInEx 插件配置桥）挂给模型；
+IcarusII = **游戏内 AI 助手插件** + **本地 sidecar 进程**（`ws://127.0.0.1:8765/`）。它把 53 个注册名
+（52 个可直调内置工具 + `ask_user`；启用第三方插件后另有动态 `mod_*` 工具）挂给模型，
+覆盖读状态、改配方/仓库/研究、uGUI 快照与合成点击、其它 BepInEx 插件配置桥（逐项见 [`IcarusII-工具参考.md`](IcarusII-工具参考.md)）；
 把 `PermissionLevel` 设为 `takeover` 后**所有写操作不再弹确认**，再配合 `DebugToolConsole` 的
 `!tool` 直调通道，就能做到：**不开 AI、不花 token、不点确认，由外部脚本逐条触发游戏内动作**。
 
@@ -17,7 +19,7 @@ IcarusII = **游戏内 AI 助手插件** + **本地 sidecar 进程**（`ws://127
 
 | 通道 | 端口 | 强项 | 弱项 |
 |---|---|---|---|
-| DspBridge（本项目） | `127.0.0.1:17890` | 只读快照稳定、结构化、`get_log_tail` | 只有 10 个固定 op，改存档能力有限 |
+| DspBridge（本项目，v1.2.0） | `127.0.0.1:17890` | 43 个 MCP 工具 + 6 资源（只读快照、诊断、存读档、离屏截图、UGUI 检视/交互、结构化产线写）；后台无焦点 | 未迁入 IcarusII 的 `game_get_progress`/`game_render_layout`/`game_analyze_area`/撤销/蓝图/KB/Wiki/第三方 mod 配置等工具 |
 | IcarusII sidecar | `127.0.0.1:8765` | 工具面大（写配方/仓库/研究/UI/uGUI 点击/其它 mod 配置） | 依赖游戏内连接执行、`takeover` 风险高 |
 
 ---
@@ -196,9 +198,11 @@ tools\test-all.ps1 -RequireLive
 - **让 AI 看到 MOD 内部状态**：IcarusII 的 `game_get_entity` 等工具读的是实体通用组件；
   MOD 专属数据可通过反射往 `IcarusII.Game.Tools.EntityTool.BuildData` 做 Postfix 注入
   （分子枢纽 P6 的 `Common\IcarusInject.cs` 就是范例：未装 IcarusII 时自动跳过）。
-- **让 MOD 配置可脚本化**：`mods_config_list/get/set` 工具可直接读写其它 BepInEx 插件的 cfg；
-  `mods_api_list` + `mods_adapter_create` 还能把插件公开方法包成 AI 可调工具（每次调用需确认，
-  除非配置文件等级设到接管）。
+  **注意**：该注入只影响 IcarusII 的 `game_get_entity`；DspBridge 的 `dsp_game_get_entity` 使用自有 `DspBridge.Tools.EntityTool`，不会收到该 Postfix 的结果。
+- **让 MOD 配置可脚本化**：每个已启用且可读配置的插件会动态生成 `mod_<id>_config`
+  （动作 `list/get/set`；底层处理名 `mods_config_list/get/set` 不是独立顶层工具），可直接读写其它 BepInEx 插件的 cfg；
+  `mods_list` / `mods_api_list` / `mods_adapter_create` / `mods_adapter_delete` 负责发现与动作适配（每次调用需确认，
+  除非该 MOD 权限档设为接管；详见 [`IcarusII-工具参考.md`](IcarusII-工具参考.md) §6）。
 - **uGUI 自动化**：`ui_snapshot` 拿控件树、`ui_click` 按控件点（比像素坐标稳），适合验证自绘窗口。
 
 ---
@@ -236,4 +240,5 @@ tools\test-all.ps1 -RequireLive
 | `<游戏>\BepInEx\config\icarus-ii.cfg` | IcarusII 插件配置（profile 里还有一份） |
 | `%APPDATA%\icarus-ii\runtime.json` | sidecar 端口/token/pid（每次重启变化） |
 | `%APPDATA%\icarus-ii\config.json` | 模型/Key/权限（sidecar 存储） |
+| [`IcarusII-工具参考.md`](IcarusII-工具参考.md) | 逐项工具参数/返回/权限/踩坑（自旧手册迁入） |
 | `<内部反编译产物>\` | 本次反编译与协议实验产物（`IcarusII.full.cs`、`sidecar-strings.txt`、`probe-ws*.ps1`） |

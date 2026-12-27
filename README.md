@@ -16,7 +16,7 @@
 | `DspMcpBridge/` | MCP 服务端源码（ModelContextProtocol 2.2.0） |
 | `tools/` | 启动、安装、验证与维护脚本 |
 | `game-side-patch/` | 游戏侧二进制来源与安装说明（模板在仓库，二进制不入库） |
-| `docs/` | 详细使用说明、依赖与构建、踩坑排查、IcarusII 集成 |
+| `docs/` | 详细使用说明、依赖与构建、踩坑排查、IcarusII 集成、IcarusII 工具与权限参考 |
 | `DspBridge/README.md` / `DspMcpBridge/README.md` | 两个组件的接口与实现要点 |
 
 ## 使用方式一：下载精简运行包（只需安装 .NET 10 Runtime，无需 SDK）

@@ -152,6 +152,7 @@ namespace DspBridge.Tools
                 {
                     Screen.SetResolution(w, h, FullScreenMode.Windowed);
                 }
+                EnsureCursorUnrestricted(log);
                 MoveWindowNoActivate(hwnd, "background", activate: false, out _);
                 log?.LogInfo("[DspBridge] BackgroundOnStartup: 已请求窗口化并无焦点置底。");
             }
@@ -159,6 +160,71 @@ namespace DspBridge.Tools
             {
                 log?.LogWarning("[DspBridge] BackgroundOnStartup 失败：" + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Silent/background startup switches only Screen.fullScreenMode to Windowed. The game option
+        /// itself defaults to BorderlessFullScreenWithCursorConfined (GameOption ctor) and UICursor
+        /// re-applies Confined whenever that option is active, so the cursor stays trapped.
+        /// Force the cursor-freed variant, persist it, and drop any OS-level clip.
+        /// </summary>
+        internal static bool EnsureCursorUnrestricted(ManualLogSource log)
+        {
+            var changed = false;
+
+            try
+            {
+                if (Cursor.lockState == CursorLockMode.Confined)
+                {
+                    Cursor.lockState = CursorLockMode.None;
+                    changed = true;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                if (UICursor.optionDisplayMode == EOptionDisplayMode.BorderlessFullScreenWithCursorConfined)
+                {
+                    UICursor.optionDisplayMode = EOptionDisplayMode.BorderlessFullScreenWithCursorFreed;
+                    changed = true;
+                }
+
+                // GameOption is a struct: assign straight to the static field, never to a copy.
+                if (DSPGame.globalOption.displayMode == EOptionDisplayMode.BorderlessFullScreenWithCursorConfined)
+                {
+                    DSPGame.globalOption.displayMode = EOptionDisplayMode.BorderlessFullScreenWithCursorFreed;
+                    try
+                    {
+                        DSPGame.globalOption.SaveGlobal();
+                    }
+                    catch (Exception ex)
+                    {
+                        log?.LogWarning("[DspBridge] 保存光标不受限选项失败：" + ex.Message);
+                    }
+                    changed = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                log?.LogWarning("[DspBridge] 同步光标不受限选项失败：" + ex.Message);
+            }
+
+            try
+            {
+                ClipCursor(IntPtr.Zero);
+            }
+            catch (Exception)
+            {
+            }
+
+            if (changed)
+            {
+                log?.LogInfo("[DspBridge] 静默/后台模式：光标模式已由受限切换为不受限（BorderlessFullScreenWithCursorFreed）。");
+            }
+            return changed;
         }
 
         // ------------------------------------------------------------------ Win32 window helpers
@@ -219,6 +285,9 @@ namespace DspBridge.Tools
 
         [DllImport("user32.dll")]
         private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "ClipCursor")]
+        private static extern bool ClipCursor(IntPtr lpRect);
 
         internal static IntPtr FindGameWindowHandle()
         {
@@ -405,6 +474,7 @@ namespace DspBridge.Tools
 
                 if (_mode != "fullscreen")
                 {
+                    BackgroundControl.EnsureCursorUnrestricted(null);
                     _hwnd = BackgroundControl.FindGameWindowHandle();
                     if (_hwnd != IntPtr.Zero)
                     {

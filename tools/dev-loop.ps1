@@ -566,6 +566,7 @@ public class DspWin32 {
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, IntPtr e);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+    [DllImport("user32.dll")] public static extern bool ClipCursor(IntPtr r);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
@@ -782,6 +783,8 @@ function Invoke-Silent {
     $x = $vx - $shape.Width - 60
     $y = $vy + 40
     [void][DspWin32]::SetWindowPos($win.Hwnd, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010)
+    # Silent mode must never trap the cursor: drop any OS-level clip held by the game.
+    [void][DspWin32]::ClipCursor([IntPtr]::Zero)
     Start-Sleep -Milliseconds 700
     $after = Get-GameWindow
     if ($null -eq $after) { Bad 'the game window disappeared after moving it'; exit 2 }
